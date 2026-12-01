@@ -15,13 +15,9 @@ export const env = {
   get lastfmUsername() {
     return required("LASTFM_USERNAME");
   },
-  get supabaseUrl() {
-    // The dashboard shows the REST URL (".../rest/v1/"); supabase-js wants the
-    // bare project URL and adds /rest/v1 itself.
-    return required("SUPABASE_URL").trim().replace(/\/+$/, "").replace(/\/rest\/v1$/, "");
-  },
-  get supabaseSecretKey() {
-    return required("SUPABASE_SECRET_KEY");
+  get databaseUrl() {
+    // Neon connection string: postgresql://user:password@host/db?sslmode=require
+    return required("DATABASE_URL").trim();
   },
   get dashboardPassword() {
     return required("DASHBOARD_PASSWORD");

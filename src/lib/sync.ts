@@ -1,5 +1,5 @@
 import "server-only";
-import { db } from "./supabase";
+import { labeled, query, rpc } from "./db";
 import { fillMissingCovers } from "./covers";
 import { getRecentTracksPage } from "./lastfm";
 import { cleanHistory, cleanupColumns } from "./clean-history";
@@ -17,14 +17,33 @@ const LOOKUP_BUDGET_MS = 20_000;
 
 export type SyncResult = { inserted: number; pages: number; covers: number; cleaned: number; lookups: number };
 
+// New plays from a jsonb array; ones already saved are skipped. Keys and
+// cleaned names are filled in by the plays_set_keys trigger.
+const INSERT_PLAYS = `
+  insert into plays (played_at, artist_raw, title_raw, album_raw, image_url, source,
+                     artist_auto, title_auto, version_type, maybe_not_music, artist_unknown, cleanup_version)
+  select played_at, artist_raw, title_raw, album_raw, image_url, source,
+         artist_auto, title_auto, version_type, maybe_not_music, artist_unknown, cleanup_version
+  from jsonb_to_recordset($1::jsonb) as r(
+    played_at timestamptz, artist_raw text, title_raw text, album_raw text, image_url text, source text,
+    artist_auto text, title_auto text, version_type text, maybe_not_music boolean, artist_unknown boolean,
+    cleanup_version integer
+  )
+  on conflict (source, played_at, artist_raw, title_raw) do nothing
+  returning id`;
+
+async function recordError(message: string) {
+  await query("update sync_state set last_run_at = now(), last_error = $1 where id = 1", [message]);
+}
+
 export async function runSync(): Promise<SyncResult> {
-  const supabase = db();
-  const { data: state, error: stateError } = await supabase
-    .from("sync_state")
-    .select("last_played_at, artwork_backfilled")
-    .eq("id", 1)
-    .single();
-  if (stateError) throw new Error(`Reading sync_state: ${stateError.message}`);
+  const [state] = await labeled(
+    "Reading sync_state",
+    query<{ last_played_at: string | null; artwork_backfilled: boolean }>(
+      "select last_played_at, artwork_backfilled from sync_state where id = 1",
+    ),
+  );
+  if (!state) throw new Error("Reading sync_state: no row. Run db/schema.sql first.");
 
   const lastPlayedAt = state.last_played_at ? new Date(state.last_played_at) : null;
   // Until covers have been fetched once for older plays, re-read the whole
@@ -57,19 +76,11 @@ export async function runSync(): Promise<SyncResult> {
           source: "lastfm",
           ...cleanupColumns({ artist: s.artist, title: s.title, album: s.album }),
         }));
-        const { data, error } = await supabase
-          .from("plays")
-          .upsert(rows, {
-            onConflict: "source,played_at,artist_raw,title_raw",
-            ignoreDuplicates: true,
-          })
-          .select("id");
-        if (error) throw new Error(`Saving plays: ${error.message}`);
-        inserted += data.length;
+        const saved = await labeled("Saving plays", query(INSERT_PLAYS, [JSON.stringify(rows)]));
+        inserted += saved.length;
 
-        if (data.length < rows.length) {
-          const { error: imageError } = await supabase.rpc("fill_images", { p_rows: rows });
-          if (imageError) throw new Error(`Saving covers: ${imageError.message}`);
+        if (saved.length < rows.length) {
+          await labeled("Saving covers", rpc("fill_images", { p_rows: rows }));
         }
 
         for (const s of result.scrobbles) {
@@ -81,26 +92,21 @@ export async function runSync(): Promise<SyncResult> {
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     // last_played_at is left alone so the next run retries the same window.
-    await supabase
-      .from("sync_state")
-      .update({ last_run_at: new Date().toISOString(), last_error: message })
-      .eq("id", 1);
+    await recordError(message).catch(() => {});
     throw err;
   }
 
   // Only advance last_played_at once every page is saved. Pages come newest
   // first, so a run that stopped halfway would otherwise skip older plays.
-  const { error: updateError } = await supabase
-    .from("sync_state")
-    .update({
-      last_played_at: newest?.toISOString() ?? null,
-      last_run_at: new Date().toISOString(),
-      last_error: null,
-      last_inserted: inserted,
-      artwork_backfilled: true,
-    })
-    .eq("id", 1);
-  if (updateError) throw new Error(`Updating sync_state: ${updateError.message}`);
+  await labeled(
+    "Updating sync_state",
+    query(
+      `update sync_state
+       set last_played_at = $1, last_run_at = now(), last_error = null, last_inserted = $2, artwork_backfilled = true
+       where id = 1`,
+      [newest?.toISOString() ?? null, inserted],
+    ),
+  );
 
   // Old plays (or ones cleaned by older rules) are redone here; new plays
   // were cleaned on insert. Also refreshes duplicate flags for the new plays.

@@ -1,5 +1,5 @@
 -- Listening Tracker schema.
--- Run in the Supabase dashboard: SQL Editor -> New query -> paste -> Run.
+-- Run in the Neon console: SQL Editor -> paste -> Run (or: psql "$DATABASE_URL" -f db/schema.sql).
 -- Safe to re-run: it upgrades an existing database in place and keeps data.
 
 -- Stop if this is some other app's database: the grants at the end of this
@@ -175,9 +175,9 @@ create table if not exists merge_dismissals (
 );
 
 -- ---------------------------------------------------------------------------
--- Lock everything down. The app talks to Supabase only from the server with
--- the secret key, which bypasses RLS. With RLS on and no policies, the public
--- (anon) key can read nothing.
+-- Lock everything down. The app connects only from the server as the table
+-- owner, which bypasses RLS. With RLS on and no policies, any other role
+-- (e.g. if Neon's Data API is ever turned on) can read nothing.
 -- ---------------------------------------------------------------------------
 
 alter table plays        enable row level security;
@@ -910,11 +910,8 @@ language sql stable as $$
 $$;
 
 -- ---------------------------------------------------------------------------
--- Grants: only the server-side secret key (service_role) may use anything.
+-- Grants: only the owner (the app's connection) may use anything.
 -- ---------------------------------------------------------------------------
 
-revoke all on all tables in schema public from anon, authenticated;
-revoke execute on all functions in schema public from public, anon, authenticated;
-
-grant select, insert, update, delete on all tables in schema public to service_role;
-grant execute on all functions in schema public to service_role;
+revoke all on all tables in schema public from public;
+revoke execute on all functions in schema public from public;

@@ -1,5 +1,5 @@
 import "server-only";
-import { db } from "./supabase";
+import { labeled, query, rpc } from "./db";
 
 // Fills in covers Last.fm didn't send: artist photos (and covers of their
 // songs) from Deezer, other track covers from the iTunes Search API. Both are
@@ -143,53 +143,60 @@ async function findArtist(
 export type CoverResult = { tracks: number; artists: number };
 
 async function resetIfRulesChanged() {
-  const supabase = db();
-  const { data } = await supabase.from("sync_state").select("cover_lookup_version").eq("id", 1).single();
-  if (!data || data.cover_lookup_version >= LOOKUP_VERSION) return;
-  await supabase.from("artists").delete().neq("artist_key", "");
-  await supabase.from("tracks").update({ image_url: null, image_checked_at: null }).neq("track_key", "");
-  await supabase.from("sync_state").update({ cover_lookup_version: LOOKUP_VERSION }).eq("id", 1);
+  const [state] = await query<{ cover_lookup_version: number }>(
+    "select cover_lookup_version from sync_state where id = 1",
+  );
+  if (!state || state.cover_lookup_version >= LOOKUP_VERSION) return;
+  await query("delete from artists");
+  await query("update tracks set image_url = null, image_checked_at = null");
+  await query("update sync_state set cover_lookup_version = $1 where id = 1", [LOOKUP_VERSION]);
 }
 
 function saveTrack(track_key: string, artist: string, title: string, image: string | null) {
-  return db().from("tracks").upsert({
-    track_key,
-    artist_clean: artist,
-    title_clean: title,
-    image_url: image,
-    image_checked_at: new Date().toISOString(),
-  });
+  return query(
+    `insert into tracks (track_key, artist_clean, title_clean, image_url, image_checked_at)
+     values ($1, $2, $3, $4, now())
+     on conflict (track_key) do update set
+       artist_clean = excluded.artist_clean, title_clean = excluded.title_clean,
+       image_url = excluded.image_url, image_checked_at = excluded.image_checked_at`,
+    [track_key, artist, title, image],
+  );
+}
+
+function saveArtist(artist_key: string, name: string, match: ArtistMatch | null) {
+  return query(
+    `insert into artists (artist_key, name, matched_name, image_url, image_checked_at)
+     values ($1, $2, $3, $4, now())
+     on conflict (artist_key) do update set
+       name = excluded.name, matched_name = excluded.matched_name,
+       image_url = excluded.image_url, image_checked_at = excluded.image_checked_at`,
+    [artist_key, name, match?.name ?? null, match?.image ?? null],
+  );
 }
 
 // Looks up at most `limit` artists and `limit` tracks, most-played first.
 // Errors on one item are skipped so a flaky lookup never fails a sync.
 export async function fillMissingCovers(limit = 15): Promise<CoverResult> {
-  const supabase = db();
   const result = { tracks: 0, artists: 0 };
   await resetIfRulesChanged();
 
   // Artists first: a confirmed artist also brings covers for my songs and the
   // name iTunes knows them by.
-  const { data: artists, error: artistsError } = await supabase.rpc("artists_needing_image", { p_limit: limit });
-  if (artistsError) throw new Error(`artists_needing_image: ${artistsError.message}`);
-  for (const a of (artists ?? []) as {
-    artist_key: string;
-    artist: string;
-    tracks: { track_key: string; title: string }[] | null;
-  }[]) {
+  const artists = await labeled(
+    "artists_needing_image",
+    rpc<{ artist_key: string; artist: string; tracks: { track_key: string; title: string }[] | null }>(
+      "artists_needing_image",
+      { p_limit: limit },
+    ),
+  );
+  for (const a of artists) {
     let match: ArtistMatch | null;
     try {
       match = await findArtist(a.artist, a.tracks ?? []);
     } catch {
       continue; // try again next sync
     }
-    await supabase.from("artists").upsert({
-      artist_key: a.artist_key,
-      name: a.artist,
-      matched_name: match?.name ?? null,
-      image_url: match?.image ?? null,
-      image_checked_at: new Date().toISOString(),
-    });
+    await saveArtist(a.artist_key, a.artist, match);
     if (match?.image) result.artists++;
     for (const [trackKey, cover] of match?.trackCovers ?? []) {
       const title = a.tracks?.find((t) => t.track_key === trackKey)?.title ?? trackKey;
@@ -198,16 +205,17 @@ export async function fillMissingCovers(limit = 15): Promise<CoverResult> {
     }
   }
 
-  const { data: tracks, error: tracksError } = await supabase.rpc("tracks_needing_cover", { p_limit: limit });
-  if (tracksError) throw new Error(`tracks_needing_cover: ${tracksError.message}`);
-  const list = (tracks ?? []) as { track_key: string; artist: string; title: string }[];
+  const list = await labeled(
+    "tracks_needing_cover",
+    rpc<{ track_key: string; artist: string; title: string }>("tracks_needing_cover", { p_limit: limit }),
+  );
   // track_key starts with the artist_key ("artist|title").
   const artistKeyOf = (trackKey: string) => trackKey.split("|")[0];
-  const { data: names } = await supabase
-    .from("artists")
-    .select("artist_key, matched_name")
-    .in("artist_key", [...new Set(list.map((t) => artistKeyOf(t.track_key)))]);
-  const matchedName = new Map((names ?? []).map((n) => [n.artist_key as string, n.matched_name as string | null]));
+  const names = await query<{ artist_key: string; matched_name: string | null }>(
+    "select artist_key, matched_name from artists where artist_key = any($1::text[])",
+    [[...new Set(list.map((t) => artistKeyOf(t.track_key)))]],
+  );
+  const matchedName = new Map(names.map((n) => [n.artist_key, n.matched_name]));
 
   for (const t of list) {
     let image: string | null;

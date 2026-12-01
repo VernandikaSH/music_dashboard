@@ -1,6 +1,6 @@
 import "server-only";
 import { requireLogin } from "./auth";
-import { db } from "./supabase";
+import { labeled, query, rpc as callFunction } from "./db";
 import { getNowPlaying as fetchNowPlaying, type NowPlaying } from "./lastfm";
 import type { VersionType } from "./cleanup";
 import type { Bucket, DateRange } from "./range";
@@ -116,9 +116,12 @@ function rangeArgs(range: DateRange) {
 
 async function rpc<T>(fn: string, args: Record<string, unknown>): Promise<T[]> {
   await requireLogin();
-  const { data, error } = await db().rpc(fn, args);
-  if (error) throw new Error(`${fn}: ${error.message}`);
-  return (data ?? []) as T[];
+  return labeled(fn, callFunction<T>(fn, args));
+}
+
+async function select<T>(label: string, text: string, params: unknown[] = []): Promise<T[]> {
+  await requireLogin();
+  return labeled(label, query<T>(text, params));
 }
 
 function paged<T extends { total_count: number }>(rows: T[]): Paged<Omit<T, "total_count">> {
@@ -219,27 +222,26 @@ export async function getMergeSuggestions(limit: number) {
 }
 
 export async function getRecentPlays(limit: number, offset = 0): Promise<Paged<RecentPlay>> {
-  await requireLogin();
-  const { data, error, count } = await db()
-    .from("plays_with_status")
-    .select(
-      "id, played_at, artist_raw, title_raw, artist_clean, title_clean, album_raw, image_url:cover_url, artist_key, track_key, is_blocked, is_duplicate",
-      { count: "exact" },
-    )
-    .order("played_at", { ascending: false })
-    .range(offset, offset + limit - 1);
-  if (error) throw new Error(`recent plays: ${error.message}`);
-  return { rows: (data ?? []) as RecentPlay[], total: count ?? 0 };
+  const [rows, [count]] = await Promise.all([
+    select<RecentPlay>(
+      "recent plays",
+      `select id, played_at, artist_raw, title_raw, artist_clean, title_clean, album_raw,
+              cover_url as image_url, artist_key, track_key, is_blocked, is_duplicate
+       from plays_with_status
+       order by played_at desc
+       limit $1 offset $2`,
+      [limit, offset],
+    ),
+    select<{ total: number }>("recent plays", "select count(*) as total from plays"),
+  ]);
+  return { rows, total: count?.total ?? 0 };
 }
 
 export async function getBlocklist(): Promise<BlockEntry[]> {
-  await requireLogin();
-  const { data, error } = await db()
-    .from("blocklist")
-    .select("kind, value, label, created_at")
-    .order("created_at", { ascending: false });
-  if (error) throw new Error(`blocklist: ${error.message}`);
-  return (data ?? []) as BlockEntry[];
+  return select<BlockEntry>(
+    "blocklist",
+    "select kind, value, label, created_at from blocklist order by created_at desc",
+  );
 }
 
 export async function getBlockedValues(): Promise<Set<string>> {
@@ -248,13 +250,10 @@ export async function getBlockedValues(): Promise<Set<string>> {
 }
 
 export async function getAliases(): Promise<Alias[]> {
-  await requireLogin();
-  const { data, error } = await db()
-    .from("aliases")
-    .select("kind, from_key, to_artist, to_title, created_at")
-    .order("created_at", { ascending: false });
-  if (error) throw new Error(`aliases: ${error.message}`);
-  return (data ?? []) as Alias[];
+  return select<Alias>(
+    "aliases",
+    "select kind, from_key, to_artist, to_title, created_at from aliases order by created_at desc",
+  );
 }
 
 export async function getReviewQueue(limit: number, offset = 0) {
@@ -264,25 +263,21 @@ export async function getReviewQueue(limit: number, offset = 0) {
 }
 
 export async function getKeptTracks(): Promise<KeptTrack[]> {
-  await requireLogin();
-  const { data, error } = await db()
-    .from("kept_tracks")
-    .select("track_key, label, created_at")
-    .order("created_at", { ascending: false });
-  if (error) throw new Error(`kept tracks: ${error.message}`);
-  return (data ?? []) as KeptTrack[];
+  return select<KeptTrack>(
+    "kept tracks",
+    "select track_key, label, created_at from kept_tracks order by created_at desc",
+  );
 }
 
 // What the fix page shows: the current name and every raw spelling behind it.
 export async function getFixTarget(kind: "artist" | "track", key: string): Promise<FixTarget | null> {
-  await requireLogin();
-  const { data, error } = await db()
-    .from("plays")
-    .select("artist_raw, title_raw, artist_clean, title_clean")
-    .eq(kind === "artist" ? "artist_key" : "track_key", key)
-    .limit(5000);
-  if (error) throw new Error(`fix target: ${error.message}`);
-  if (!data || data.length === 0) return null;
+  const column = kind === "artist" ? "artist_key" : "track_key";
+  const data = await select<{ artist_raw: string; title_raw: string; artist_clean: string; title_clean: string }>(
+    "fix target",
+    `select artist_raw, title_raw, artist_clean, title_clean from plays where ${column} = $1 limit 5000`,
+    [key],
+  );
+  if (data.length === 0) return null;
 
   const counts = new Map<string, number>();
   const raw = new Set<string>();
@@ -307,14 +302,12 @@ export async function getArtistNames(): Promise<string[]> {
 }
 
 export async function getSyncState(): Promise<SyncState> {
-  await requireLogin();
-  const { data, error } = await db()
-    .from("sync_state")
-    .select("last_played_at, last_run_at, last_error, last_inserted")
-    .eq("id", 1)
-    .single();
-  if (error) throw new Error(`sync_state: ${error.message}`);
-  return data as SyncState;
+  const [state] = await select<SyncState>(
+    "sync_state",
+    "select last_played_at, last_run_at, last_error, last_inserted from sync_state where id = 1",
+  );
+  if (!state) throw new Error("sync_state: no row. Run db/schema.sql first.");
+  return state;
 }
 
 // Live from Last.fm on each page load. A failure here should never break the

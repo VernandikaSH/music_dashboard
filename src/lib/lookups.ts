@@ -1,5 +1,5 @@
 import "server-only";
-import { db } from "./supabase";
+import { labeled, rpc } from "./db";
 import { getTrackInfo } from "./lastfm";
 import { findLatinArtistName, findRecording } from "./musicbrainz";
 
@@ -63,8 +63,7 @@ export async function lookUpTrack(artist: string, title: string): Promise<TrackL
 
 async function save(rows: { raw_key: string; result: unknown }[]) {
   if (rows.length === 0) return;
-  const { error } = await db().rpc("save_lookups", { p_rows: rows });
-  if (error) throw new Error(`Saving lookups: ${error.message}`);
+  await labeled("Saving lookups", rpc("save_lookups", { p_rows: rows }));
 }
 
 export type LookupResult = { artists: number; tracks: number };
@@ -72,15 +71,16 @@ export type LookupResult = { artists: number; tracks: number };
 // Looks up as much as fits in `budgetMs`, most-played first; the rest waits
 // for the next sync. A failed lookup is skipped and retried next time.
 export async function runLookups(budgetMs: number): Promise<LookupResult> {
-  const supabase = db();
   const deadline = Date.now() + budgetMs;
   const done = { artists: 0, tracks: 0 };
 
   // Artists first: a corrected artist name changes the track lookup keys.
-  const { data: artists, error: artistsError } = await supabase.rpc("artists_needing_lookup", { p_limit: BATCH });
-  if (artistsError) throw new Error(`artists_needing_lookup: ${artistsError.message}`);
+  const artists = await labeled(
+    "artists_needing_lookup",
+    rpc<{ lookup_key: string; artist: string; titles: string[] | null }>("artists_needing_lookup", { p_limit: BATCH }),
+  );
   const artistRows = [];
-  for (const a of (artists ?? []) as { lookup_key: string; artist: string; titles: string[] | null }[]) {
+  for (const a of artists) {
     if (Date.now() > deadline) break;
     try {
       artistRows.push({ raw_key: `artist:${a.lookup_key}`, result: await lookUpArtist(a.artist, a.titles ?? []) });
@@ -91,10 +91,12 @@ export async function runLookups(budgetMs: number): Promise<LookupResult> {
   await save(artistRows);
   done.artists = artistRows.length;
 
-  const { data: tracks, error: tracksError } = await supabase.rpc("tracks_needing_lookup", { p_limit: BATCH });
-  if (tracksError) throw new Error(`tracks_needing_lookup: ${tracksError.message}`);
+  const tracks = await labeled(
+    "tracks_needing_lookup",
+    rpc<{ lookup_key: string; artist: string; title: string }>("tracks_needing_lookup", { p_limit: BATCH }),
+  );
   const trackRows = [];
-  for (const t of (tracks ?? []) as { lookup_key: string; artist: string; title: string }[]) {
+  for (const t of tracks) {
     if (Date.now() > deadline) break;
     try {
       trackRows.push({ raw_key: `track:${t.lookup_key}`, result: await lookUpTrack(t.artist, t.title) });

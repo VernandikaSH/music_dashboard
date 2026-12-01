@@ -1,5 +1,5 @@
 import "server-only";
-import { db } from "./supabase";
+import { labeled, query, rpc } from "./db";
 import { CLEANUP_VERSION, normalize, type RawPlay } from "./cleanup";
 
 const BATCH_SIZE = 1000;
@@ -24,33 +24,30 @@ export function cleanupColumns(play: RawPlay) {
 // (CLEANUP_VERSION bumped), then refreshes duplicate flags and per-track
 // albums and lengths.
 export async function cleanHistory(): Promise<number> {
-  const supabase = db();
   let cleaned = 0;
 
   for (let batch = 0; batch < MAX_BATCHES; batch++) {
-    const { data, error } = await supabase
-      .from("plays")
-      .select("id, artist_raw, title_raw, album_raw, channel_raw")
-      .lt("cleanup_version", CLEANUP_VERSION)
-      .order("id")
-      .limit(BATCH_SIZE);
-    if (error) throw new Error(`Reading plays to clean: ${error.message}`);
+    const data = await labeled(
+      "Reading plays to clean",
+      query<{ id: number; artist_raw: string; title_raw: string; album_raw: string; channel_raw: string | null }>(
+        `select id, artist_raw, title_raw, album_raw, channel_raw from plays
+         where cleanup_version < $1 order by id limit $2`,
+        [CLEANUP_VERSION, BATCH_SIZE],
+      ),
+    );
     if (data.length === 0) break;
 
     const rows = data.map((p) => ({
       id: p.id,
       ...cleanupColumns({ artist: p.artist_raw, title: p.title_raw, album: p.album_raw, channel: p.channel_raw }),
     }));
-    const { error: saveError } = await supabase.rpc("apply_cleanup", { p_rows: rows });
-    if (saveError) throw new Error(`Saving cleanup: ${saveError.message}`);
+    await labeled("Saving cleanup", rpc("apply_cleanup", { p_rows: rows }));
     cleaned += rows.length;
     if (data.length < BATCH_SIZE) break;
   }
 
-  const { error } = await supabase.rpc("mark_duplicates");
-  if (error) throw new Error(`Marking duplicates: ${error.message}`);
+  await labeled("Marking duplicates", rpc("mark_duplicates"));
   // New and re-cleaned plays can change a track's borrowed album and length.
-  const { error: tracksError } = await supabase.rpc("refresh_tracks");
-  if (tracksError) throw new Error(`Refreshing tracks: ${tracksError.message}`);
+  await labeled("Refreshing tracks", rpc("refresh_tracks"));
   return cleaned;
 }

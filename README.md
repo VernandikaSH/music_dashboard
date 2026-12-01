@@ -5,12 +5,12 @@ Last.fm. See `Music Dashboard - PRD.md` for the full plan.
 
 ## Setup
 
-1. **Database.** In the Supabase dashboard, open SQL Editor → New query, paste
-   all of `supabase/schema.sql`, and press Run. It is safe to run again.
+1. **Database.** Create a free project at neon.tech. In its SQL Editor, paste
+   all of `db/schema.sql` and press Run. It is safe to run again.
 2. **Keys.** Copy `.env.example` to `.env.local` and fill it in:
    - `LASTFM_API_KEY`, `LASTFM_USERNAME`: from last.fm/api/accounts.
-   - `SUPABASE_URL`: Project Settings → Data API.
-   - `SUPABASE_SECRET_KEY`: Project Settings → API Keys → secret key (`sb_secret_…`).
+   - `DATABASE_URL`: Neon dashboard → Connect → connection string
+     (`postgresql://…?sslmode=require`).
    - `DASHBOARD_PASSWORD`: the password you will log in with.
    - `SESSION_SECRET`, `CRON_SECRET`: run this twice, one value each:
      `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`
@@ -31,7 +31,7 @@ Last.fm. See `Music Dashboard - PRD.md` for the full plan.
 
 - `src/lib/sync.ts`: fetches Last.fm pages into `plays`, looking back 24 hours
   for late phone scrobbles.
-- `supabase/schema.sql`: tables, the `visible_plays` view (not blocked, not
+- `db/schema.sql`: tables, the `visible_plays` view (not blocked, not
   duplicate), and the chart functions (all in Asia/Jakarta time).
 - `src/proxy.ts` + `src/lib/auth.ts`: single-password login. Every data read and
   Server Action checks the session again.

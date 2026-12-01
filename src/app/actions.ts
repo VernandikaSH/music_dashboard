@@ -11,7 +11,7 @@ import {
   createSessionToken,
   safeEqual,
 } from "@/lib/session";
-import { db } from "@/lib/supabase";
+import { labeled, query, rpc } from "@/lib/db";
 import { fillMissingCovers } from "@/lib/covers";
 import { runSync } from "@/lib/sync";
 import type { BlockKind } from "@/lib/data";
@@ -66,10 +66,10 @@ function readBlockForm(formData: FormData) {
 export async function block(formData: FormData) {
   await requireLogin();
   const { kind, value, label } = readBlockForm(formData);
-  const { error } = await db()
-    .from("blocklist")
-    .upsert({ kind, value, label }, { onConflict: "kind,value", ignoreDuplicates: true });
-  if (error) throw new Error(`Blocking: ${error.message}`);
+  await labeled(
+    "Blocking",
+    query("insert into blocklist (kind, value, label) values ($1, $2, $3) on conflict do nothing", [kind, value, label]),
+  );
   refresh();
 }
 
@@ -95,8 +95,7 @@ export async function fixTrack(formData: FormData) {
   const artist = String(formData.get("artist") ?? "").trim();
   const title = String(formData.get("title") ?? "").trim();
   if (!trackKey || !artist || !title) throw new Error("Artist and title are required.");
-  const { error } = await db().rpc("fix_track", { p_track_key: trackKey, p_artist: artist, p_title: title });
-  if (error) throw new Error(`Fixing track: ${error.message}`);
+  await labeled("Fixing track", rpc("fix_track", { p_track_key: trackKey, p_artist: artist, p_title: title }));
   await lookUpNewCovers();
   redirect(safeNext(formData));
 }
@@ -106,8 +105,7 @@ export async function fixArtist(formData: FormData) {
   const artistKey = String(formData.get("key") ?? "");
   const artist = String(formData.get("artist") ?? "").trim();
   if (!artistKey || !artist) throw new Error("Artist is required.");
-  const { error } = await db().rpc("fix_artist", { p_artist_key: artistKey, p_artist: artist });
-  if (error) throw new Error(`Fixing artist: ${error.message}`);
+  await labeled("Fixing artist", rpc("fix_artist", { p_artist_key: artistKey, p_artist: artist }));
   await lookUpNewCovers();
   redirect(safeNext(formData));
 }
@@ -117,8 +115,7 @@ export async function removeAlias(formData: FormData) {
   const kind = String(formData.get("kind"));
   const fromKey = String(formData.get("from_key") ?? "");
   if ((kind !== "artist" && kind !== "track") || !fromKey) throw new Error("Invalid fix.");
-  const { error } = await db().rpc("remove_alias", { p_kind: kind, p_from_key: fromKey });
-  if (error) throw new Error(`Removing fix: ${error.message}`);
+  await labeled("Removing fix", rpc("remove_alias", { p_kind: kind, p_from_key: fromKey }));
   refresh();
 }
 
@@ -127,10 +124,14 @@ export async function keepTrack(formData: FormData) {
   await requireLogin();
   const trackKey = String(formData.get("key") ?? "");
   if (!trackKey) throw new Error("Invalid keep request.");
-  const { error } = await db()
-    .from("kept_tracks")
-    .upsert({ track_key: trackKey, label: String(formData.get("label") ?? trackKey) }, { onConflict: "track_key" });
-  if (error) throw new Error(`Keeping track: ${error.message}`);
+  await labeled(
+    "Keeping track",
+    query(
+      `insert into kept_tracks (track_key, label) values ($1, $2)
+       on conflict (track_key) do update set label = excluded.label`,
+      [trackKey, String(formData.get("label") ?? trackKey)],
+    ),
+  );
   refresh();
 }
 
@@ -138,16 +139,14 @@ export async function unkeepTrack(formData: FormData) {
   await requireLogin();
   const trackKey = String(formData.get("key") ?? "");
   if (!trackKey) throw new Error("Invalid request.");
-  const { error } = await db().from("kept_tracks").delete().eq("track_key", trackKey);
-  if (error) throw new Error(`Undoing keep: ${error.message}`);
+  await labeled("Undoing keep", query("delete from kept_tracks where track_key = $1", [trackKey]));
   refresh();
 }
 
 export async function unblock(formData: FormData) {
   await requireLogin();
   const { kind, value } = readBlockForm(formData);
-  const { error } = await db().from("blocklist").delete().eq("kind", kind).eq("value", value);
-  if (error) throw new Error(`Unblocking: ${error.message}`);
+  await labeled("Unblocking", query("delete from blocklist where kind = $1 and value = $2", [kind, value]));
   refresh();
 }
 
@@ -158,9 +157,13 @@ export async function dismissMerge(formData: FormData) {
   const fromKey = String(formData.get("from_key") ?? "");
   const toKey = String(formData.get("to_key") ?? "");
   if ((kind !== "artist" && kind !== "track") || !fromKey || !toKey) throw new Error("Invalid request.");
-  const { error } = await db()
-    .from("merge_dismissals")
-    .upsert({ kind, from_key: fromKey, to_key: toKey }, { onConflict: "kind,from_key,to_key", ignoreDuplicates: true });
-  if (error) throw new Error(`Dismissing suggestion: ${error.message}`);
+  await labeled(
+    "Dismissing suggestion",
+    query("insert into merge_dismissals (kind, from_key, to_key) values ($1, $2, $3) on conflict do nothing", [
+      kind,
+      fromKey,
+      toKey,
+    ]),
+  );
   refresh();
 }
