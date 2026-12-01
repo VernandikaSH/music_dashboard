@@ -1,6 +1,7 @@
 import "server-only";
 import { labeled, rpc } from "./db";
-import { getTrackInfo } from "./lastfm";
+import { genresFromTags } from "./genres";
+import { getArtistTags, getTrackInfo } from "./lastfm";
 import { findLatinArtistName, findRecording } from "./musicbrainz";
 
 // Canonical lookup. Results are cached in lookup_cache under the names after
@@ -64,6 +65,30 @@ export async function lookUpTrack(artist: string, title: string): Promise<TrackL
 async function save(rows: { raw_key: string; result: unknown }[]) {
   if (rows.length === 0) return;
   await labeled("Saving lookups", rpc("save_lookups", { p_rows: rows }));
+}
+
+// Genres for artists that have none yet (src/lib/genres.ts), most-played
+// first, within `budgetMs`. Artists Last.fm has no genre tags for are saved
+// with none, so they aren't asked again for 90 days.
+export async function runGenreLookups(budgetMs: number): Promise<number> {
+  const deadline = Date.now() + budgetMs;
+  const artists = await labeled(
+    "artists_needing_genres",
+    rpc<{ artist_key: string; artist: string }>("artists_needing_genres", { p_limit: BATCH }),
+  );
+  const rows: { artist_key: string; genres: string[] }[] = [];
+  for (const a of artists) {
+    if (Date.now() > deadline) break;
+    try {
+      const tags = await getArtistTags(a.artist);
+      rows.push({ artist_key: a.artist_key, genres: tags ? genresFromTags(tags) : [] });
+    } catch {
+      continue; // retried next sync
+    }
+    await wait(LASTFM_DELAY_MS);
+  }
+  if (rows.length > 0) await labeled("Saving genres", rpc("save_genres", { p_rows: rows }));
+  return rows.length;
 }
 
 export type LookupResult = { artists: number; tracks: number };

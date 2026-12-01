@@ -13,7 +13,7 @@ begin
   where table_schema = 'public' and table_type = 'BASE TABLE'
     and table_name not in (
       'plays', 'tracks', 'artists', 'blocklist', 'aliases', 'lookup_cache', 'sync_state', 'kept_tracks',
-      'merge_dismissals'
+      'merge_dismissals', 'artist_genres'
     );
   if other is not null then
     raise exception 'Wrong project? This database has tables that are not the music dashboard''s: %. Nothing was changed.', other;
@@ -174,6 +174,14 @@ create table if not exists merge_dismissals (
   primary key (kind, from_key, to_key)
 );
 
+-- Genres per artist from Last.fm tags, mapped to a fixed list
+-- (src/lib/genres.ts), strongest first. Empty = looked up, no genre found.
+create table if not exists artist_genres (
+  artist_key  text primary key,
+  genres      text[] not null default '{}',
+  checked_at  timestamptz not null default now()
+);
+
 -- ---------------------------------------------------------------------------
 -- Lock everything down. The app connects only from the server as the table
 -- owner, which bypasses RLS. With RLS on and no policies, any other role
@@ -189,6 +197,7 @@ alter table sync_state   enable row level security;
 alter table artists      enable row level security;
 alter table kept_tracks  enable row level security;
 alter table merge_dismissals enable row level security;
+alter table artist_genres enable row level security;
 
 -- ---------------------------------------------------------------------------
 -- Keys and cleaned names: automatic cleanup (artist_auto / title_auto, else
@@ -740,6 +749,254 @@ language sql stable as $$
     and v.played_at >= coalesce(p_from, '-infinity') and v.played_at < p_to
   group by v.track_key, v.version_type
   order by v.track_key <> p_track_key, plays desc;
+$$;
+
+-- ---------------------------------------------------------------------------
+-- Recap (the /recap slideshow): everything for one period in one jsonb object.
+-- Songs are counted with all their versions (base_track_key). Hours and days
+-- are in Asia/Jakarta time. history_start lets the page skip "new artists"
+-- for the first period, when every artist is new.
+-- ---------------------------------------------------------------------------
+
+create or replace function recap_stats(p_from timestamptz, p_to timestamptz)
+returns jsonb
+language sql stable as $$
+  with v as (
+    select
+      *,
+      (played_at at time zone 'Asia/Jakarta') as local_at,
+      extract(hour from played_at at time zone 'Asia/Jakarta')::int as hour
+    from visible_plays
+    where played_at >= p_from and played_at < p_to
+  ),
+  songs as (
+    select
+      base_track_key,
+      mode() within group (order by artist_key) as artist_key,
+      mode() within group (order by artist_clean) as artist,
+      coalesce(
+        mode() within group (order by title_clean) filter (where track_key = base_track_key),
+        mode() within group (order by title_clean)
+      ) as title,
+      mode() within group (order by album) filter (where album <> '') as album,
+      mode() within group (order by cover_url) filter (where cover_url is not null) as image_url,
+      count(*) as plays
+    from v
+    group by base_track_key
+  ),
+  ranked_songs as (
+    select s.*, row_number() over (order by s.plays desc, s.title) as rank from songs s
+  ),
+  artists as (
+    select
+      artist_key,
+      mode() within group (order by artist_clean) as artist,
+      coalesce(
+        max(artist_image_url),
+        mode() within group (order by cover_url) filter (where cover_url is not null)
+      ) as image_url,
+      count(*) as plays
+    from v
+    group by artist_key
+  ),
+  albums as (
+    select
+      artist_key,
+      lower(trim(album)) as album_key,
+      mode() within group (order by artist_clean) as artist,
+      mode() within group (order by album) as album,
+      mode() within group (order by cover_url) filter (where cover_url is not null) as image_url,
+      count(*) as plays
+    from v
+    where album <> ''
+    group by artist_key, lower(trim(album))
+  ),
+  top_album as (
+    select * from albums order by plays desc, album limit 1
+  ),
+  busiest as (
+    select local_at::date as day, count(*) as plays from v group by 1 order by plays desc, day limit 1
+  ),
+  peak as (
+    select hour, count(*) as plays from v group by hour order by plays desc, hour limit 1
+  ),
+  -- "On repeat": the most plays of one song within one week (Monday start).
+  song_weeks as (
+    select base_track_key, date_trunc('week', local_at)::date as week, count(*) as plays from v group by 1, 2
+  ),
+  first_seen as (
+    select p.artist_key, min(p.played_at) as first_played
+    from visible_plays p
+    where p.artist_key in (select artist_key from artists)
+    group by p.artist_key
+  ),
+  new_artists as (
+    select a.* from artists a join first_seen f using (artist_key) where f.first_played >= p_from
+  ),
+  top_new as (
+    select * from new_artists order by plays desc, artist limit 1
+  ),
+  -- Each play counts toward each of its artist's top 3 genres.
+  genre_plays as (
+    select g.genre, count(*) as plays, count(distinct v.artist_key) as artists
+    from v
+    join artist_genres ag using (artist_key)
+    cross join lateral unnest(ag.genres[1:3]) as g(genre)
+    group by g.genre
+  )
+  select jsonb_build_object(
+    'plays', (select count(*) from v),
+    'artists', (select count(*) from artists),
+    'tracks', (select count(*) from songs),
+    'est_seconds', (select coalesce(sum(est_seconds(duration_s)), 0) from v),
+    'history_start', (select min(played_at) from visible_plays),
+    -- Top 15: the first 5 are the top songs; the rest are spare songs for slides.
+    'songs', coalesce((
+      select jsonb_agg(to_jsonb(s) - 'rank' order by s.rank) from ranked_songs s where s.rank <= 15
+    ), '[]'),
+    'top_artists', coalesce((
+      select jsonb_agg(
+        to_jsonb(a) || jsonb_build_object(
+          'songs', (select count(*) from songs s where s.artist_key = a.artist_key),
+          'song', (
+            select to_jsonb(s) from songs s where s.artist_key = a.artist_key order by s.plays desc, s.title limit 1
+          )
+        )
+        order by a.plays desc, a.artist
+      )
+      from (select * from artists order by plays desc, artist limit 5) a
+    ), '[]'),
+    'top_album', (
+      select (to_jsonb(al) - 'album_key' - 'artist_key') || jsonb_build_object('song', (
+        select to_jsonb(s) from songs s
+        where s.artist_key = al.artist_key and lower(trim(s.album)) = al.album_key
+        order by s.plays desc, s.title limit 1
+      ))
+      from top_album al
+    ),
+    'hours', (
+      select jsonb_agg(coalesce(c.plays, 0) order by h.hour)
+      from generate_series(0, 23) as h(hour)
+      left join (select hour, count(*) as plays from v group by 1) c using (hour)
+    ),
+    -- The top 5 songs at the peak hour and on the busiest day, so each slide
+    -- can still find a fitting song when the first is used elsewhere.
+    'peak_hour', (
+      select jsonb_build_object('hour', p.hour, 'plays', p.plays, 'songs', coalesce((
+        select jsonb_agg(to_jsonb(y) - 'rank' order by y.rank)
+        from (
+          select s.*, x.c as hour_plays, row_number() over (order by x.c desc, s.plays desc, s.title) as rank
+          from (select base_track_key, count(*) as c from v where v.hour = p.hour group by 1) x
+          join songs s using (base_track_key)
+          order by rank limit 5
+        ) y
+      ), '[]'))
+      from peak p
+    ),
+    'busiest_day', (
+      select to_jsonb(b) || jsonb_build_object('songs', coalesce((
+        select jsonb_agg(to_jsonb(y) - 'rank' order by y.rank)
+        from (
+          select s.*, x.c as day_plays, row_number() over (order by x.c desc, s.plays desc, s.title) as rank
+          from (select base_track_key, count(*) as c from v where v.local_at::date = b.day group by 1) x
+          join songs s using (base_track_key)
+          order by rank limit 5
+        ) y
+      ), '[]'))
+      from busiest b
+    ),
+    'obsession', (
+      select to_jsonb(s) || jsonb_build_object('week', sw.week, 'week_plays', sw.plays)
+      from song_weeks sw join songs s using (base_track_key)
+      order by sw.plays desc, sw.week limit 1
+    ),
+    'new_artist_count', (select count(*) from new_artists),
+    'top_new_artist', (
+      select to_jsonb(n) || jsonb_build_object('song', (
+        select to_jsonb(s) from songs s where s.artist_key = n.artist_key order by s.plays desc, s.title limit 1
+      ))
+      from top_new n
+    ),
+    -- How many plays have genres yet; the genre slide waits until most do.
+    'genre_tagged_plays', (
+      select count(*) from v join artist_genres ag using (artist_key) where cardinality(ag.genres) > 0
+    ),
+    'top_genres', coalesce((
+      select jsonb_agg(
+        -- The genre's top 5 songs, so the slide can still find a free one.
+        to_jsonb(gp) || jsonb_build_object('songs', coalesce((
+          select jsonb_agg(to_jsonb(x) order by x.plays desc, x.title)
+          from (
+            select s.* from songs s join artist_genres ag using (artist_key)
+            where gp.genre = any(ag.genres[1:3])
+            order by s.plays desc, s.title limit 5
+          ) x
+        ), '[]'))
+        order by gp.plays desc, gp.genre
+      )
+      from (select * from genre_plays order by plays desc, genre limit 5) gp
+    ), '[]')
+  );
+$$;
+
+-- Artists whose genres were never looked up (or 90+ days ago), most-played first.
+create or replace function artists_needing_genres(p_limit int)
+returns table (artist_key text, artist text)
+language sql stable as $$
+  select v.artist_key, mode() within group (order by v.artist_clean)
+  from visible_plays v
+  left join artist_genres g using (artist_key)
+  where g.artist_key is null or g.checked_at < now() - interval '90 days'
+  group by v.artist_key
+  order by count(*) desc
+  limit p_limit;
+$$;
+
+-- p_rows: [{artist_key, genres: [...]}]
+create or replace function save_genres(p_rows jsonb)
+returns integer
+language sql as $$
+  with saved as (
+    insert into artist_genres (artist_key, genres, checked_at)
+    select r.artist_key, array(select jsonb_array_elements_text(r.genres)), now()
+    from jsonb_to_recordset(p_rows) as r(artist_key text, genres jsonb)
+    on conflict (artist_key) do update set genres = excluded.genres, checked_at = excluded.checked_at
+    returning 1
+  )
+  select count(*)::int from saved;
+$$;
+
+-- Months that have plays, newest first, for the recap picker (/recap): plays,
+-- artists, and the month's top artist with their photo.
+drop function if exists recap_months();
+create or replace function recap_months()
+returns table (month text, plays bigint, artists bigint, top_artist text, image_url text)
+language sql stable as $$
+  with per_artist as (
+    select
+      to_char(played_at at time zone 'Asia/Jakarta', 'YYYY-MM') as month,
+      artist_key,
+      count(*) as plays,
+      mode() within group (order by artist_clean) as artist,
+      coalesce(
+        max(artist_image_url),
+        mode() within group (order by cover_url) filter (where cover_url is not null)
+      ) as image_url
+    from visible_plays
+    group by 1, artist_key
+  ),
+  ranked as (
+    select *, row_number() over (partition by month order by plays desc, artist) as rank from per_artist
+  )
+  select
+    month,
+    sum(plays)::bigint,
+    count(*)::bigint,
+    max(artist) filter (where rank = 1),
+    max(image_url) filter (where rank = 1)
+  from ranked
+  group by month
+  order by month desc;
 $$;
 
 -- ---------------------------------------------------------------------------

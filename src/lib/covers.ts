@@ -18,12 +18,12 @@ const LOOKUP_VERSION = 2;
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 // "KISS OF LIFE (키스오브라이프)" -> "KISS OF LIFE"
-function searchArtist(artist: string): string {
+export function searchArtist(artist: string): string {
   return artist.replace(/\s*\([^)]*[가-힯][^)]*\)/g, "").trim();
 }
 
 // "BIGBANG - ‘LAST DANCE’ M/V" -> "LAST DANCE"; "Off My Face ♬ (Original by …)" -> "Off My Face"
-function searchTitle(title: string, artist: string): string {
+export function searchTitle(title: string, artist: string): string {
   let s = title.replace(/♬.*$/, "").replace(/\((?:original by|prod\.?)[^)]*\)/gi, "");
   s = s.replace(/\b(official\s+)?(m\/v|mv|music video|video|audio|lyrics?)\b/gi, "");
   const dash = s.indexOf(" - ");
@@ -36,13 +36,13 @@ function matchKey(s: string): string {
   return s.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
 }
 
-function sameArtist(a: string, b: string): boolean {
+export function sameArtist(a: string, b: string): boolean {
   const x = matchKey(a);
   const y = matchKey(b);
   return x.length > 0 && (x === y || x.includes(y) || y.includes(x));
 }
 
-function sameTitle(a: string, b: string): boolean {
+export function sameTitle(a: string, b: string): boolean {
   const x = matchKey(a);
   const y = matchKey(b);
   return x.length > 0 && y.length > 0 && (x.includes(y) || y.includes(x));

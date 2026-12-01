@@ -3,7 +3,7 @@ import { labeled, query, rpc } from "./db";
 import { fillMissingCovers } from "./covers";
 import { getRecentTracksPage } from "./lastfm";
 import { cleanHistory, cleanupColumns } from "./clean-history";
-import { runLookups } from "./lookups";
+import { runGenreLookups, runLookups } from "./lookups";
 
 // Phone scrobbles can reach Last.fm hours late with their original play time,
 // so every sync looks back this far before the newest saved play.
@@ -13,9 +13,18 @@ const PAGE_DELAY_MS = 250;
 
 // Time for Last.fm / MusicBrainz lookups per sync, leaving room in the 60 s
 // route limit for saving plays and covers. Backlogs catch up over a few runs.
-const LOOKUP_BUDGET_MS = 20_000;
+const LOOKUP_BUDGET_MS = 15_000;
+// Artist genres (Last.fm tags) for the recap. Usually only new artists.
+const GENRE_BUDGET_MS = 8_000;
 
-export type SyncResult = { inserted: number; pages: number; covers: number; cleaned: number; lookups: number };
+export type SyncResult = {
+  inserted: number;
+  pages: number;
+  covers: number;
+  cleaned: number;
+  lookups: number;
+  genres: number;
+};
 
 // New plays from a jsonb array; ones already saved are skipped. Keys and
 // cleaned names are filled in by the plays_set_keys trigger.
@@ -130,5 +139,13 @@ export async function runSync(): Promise<SyncResult> {
     // retried on the next sync
   }
 
-  return { inserted, pages: totalPages, covers, cleaned, lookups };
+  // Genres only feed the recap; like covers, they never fail the sync.
+  let genres = 0;
+  try {
+    genres = await runGenreLookups(GENRE_BUDGET_MS);
+  } catch {
+    // retried on the next sync
+  }
+
+  return { inserted, pages: totalPages, covers, cleaned, lookups, genres };
 }

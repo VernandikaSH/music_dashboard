@@ -94,3 +94,66 @@ body {
   outline: 2px solid var(--cobalt);
   outline-offset: 2px;
 }
+
+/* Recap slideshow (/recap). Slides use fixed palette colors, whatever the
+   theme, and set the color tokens so shared components (Cover, Sticker) match
+   the slide. Light slides: Lazy Days pastels with dark ink. Dark slides: the
+   night palette with light ink. */
+.recap-slide {
+  /* Phones: tapping and holding navigate and pause, so no double-tap zoom,
+     long-press menus, text selection or image dragging. */
+  touch-action: manipulation;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+  user-select: none;
+  --ink: #2b2826;
+  --ink-2: #4d4844;
+  --muted: #4d4844;
+  --outline: #2b2826;
+  --card: #fbfaf8;
+  --card-2: #f0ddd6;
+  color: var(--ink);
+}
+.recap-slide[data-tone="dark"] {
+  --ink: #eeeae4;
+  --ink-2: #cfc9c1;
+  --muted: #cfc9c1;
+  --outline: #eeeae4;
+  --card: #232a28;
+  --card-2: #3a2f2c;
+}
+
+.recap-slide img {
+  -webkit-user-drag: none;
+}
+
+/* Space kept clear of the notch / status bar and the home indicator. */
+.recap-safe-top { padding-top: max(0.75rem, env(safe-area-inset-top)); }
+.recap-safe-bottom { padding-bottom: max(1rem, env(safe-area-inset-bottom)); }
+
+@keyframes recap-rise {
+  from { opacity: 0; transform: translateY(18px) scale(0.98); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes recap-pop {
+  0% { opacity: 0; transform: scale(0.6) rotate(-8deg); }
+  70% { opacity: 1; transform: scale(1.06) rotate(2deg); }
+  100% { opacity: 1; transform: none; }
+}
+@keyframes recap-fill {
+  from { transform: scaleX(0); }
+  to { transform: scaleX(1); }
+}
+@keyframes recap-grow {
+  from { transform: scaleY(0); }
+  to { transform: scaleY(1); }
+}
+
+.recap-rise { animation: recap-rise 650ms cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+.recap-pop { animation: recap-pop 600ms cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+.recap-grow { transform-origin: bottom; animation: recap-grow 700ms cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+.recap-progress { transform-origin: left; animation-name: recap-fill; animation-timing-function: linear; animation-fill-mode: forwards; }
+
+@media (prefers-reduced-motion: reduce) {
+  .recap-rise, .recap-pop, .recap-grow { animation-duration: 1ms; animation-delay: 0ms !important; }
+}

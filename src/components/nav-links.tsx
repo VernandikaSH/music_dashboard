@@ -7,6 +7,7 @@ import { Suspense } from "react";
 const NAV = [
   { href: "/", label: "Overview", match: (p: string) => p === "/" || p.startsWith("/top") || p.startsWith("/artist") || p.startsWith("/track") },
   { href: "/recent", label: "Recently played", match: (p: string) => p.startsWith("/recent") },
+  { href: "/recap", label: "Recap", match: (p: string) => p.startsWith("/recap") },
   { href: "/review", label: "Review", match: (p: string) => p.startsWith("/review") },
   { href: "/merge", label: "Merge", match: (p: string) => p.startsWith("/merge") },
   { href: "/blocklist", label: "Hidden & fixed", match: (p: string) => p.startsWith("/blocklist") || p.startsWith("/fix") },

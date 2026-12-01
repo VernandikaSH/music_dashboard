@@ -132,6 +132,18 @@ export async function getTrackInfo(artist: string, title: string): Promise<Track
   };
 }
 
+// An artist's top tags, strongest first (count 0–100), or null when Last.fm
+// doesn't know the artist.
+export async function getArtistTags(artist: string): Promise<{ name: string; count: number }[] | null> {
+  const body = await getInfo<{ toptags?: { tag?: { name: string; count: number }[] | { name: string; count: number } } }>(
+    { method: "artist.gettoptags", artist },
+  );
+  if (!body?.toptags) return null;
+  const raw = body.toptags.tag ?? [];
+  // A single tag comes back as a bare object instead of an array.
+  return (Array.isArray(raw) ? raw : [raw]).map((t) => ({ name: String(t.name), count: Number(t.count) || 0 }));
+}
+
 // The song playing right now, as the scrobbler reports it, or null.
 export async function getNowPlaying(): Promise<NowPlaying | null> {
   const { tracks } = await fetchRecentTracks({ limit: "1" });

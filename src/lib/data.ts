@@ -301,6 +301,66 @@ export async function getArtistNames(): Promise<string[]> {
   return rows.map((r) => r.artist);
 }
 
+// ---------------------------------------------------------------------------
+// Recap
+// ---------------------------------------------------------------------------
+
+export type RecapSong = {
+  base_track_key: string;
+  artist_key: string;
+  artist: string;
+  title: string;
+  album: string | null;
+  image_url: string | null;
+  plays: number;
+};
+// An artist with their most-played song of the period.
+export type RecapArtist = {
+  artist_key: string;
+  artist: string;
+  image_url: string | null;
+  plays: number;
+  song: RecapSong | null;
+};
+
+// What recap_stats returns (db/schema.sql). Each "song" is the one that fits
+// that slide: the album's top song, the most-played at the peak hour, etc.
+type RecapStatsRow = {
+  plays: number;
+  artists: number;
+  tracks: number;
+  est_seconds: number;
+  history_start: string | null;
+  songs: RecapSong[]; // top 15
+  top_artists: (RecapArtist & { songs: number })[];
+  top_album: { artist: string; album: string; image_url: string | null; plays: number; song: RecapSong | null } | null;
+  hours: number[]; // plays per hour of day, 0–23, WIB
+  peak_hour: { hour: number; plays: number; songs: (RecapSong & { hour_plays: number })[] } | null; // top 5 at that hour
+  busiest_day: { day: string; plays: number; songs: (RecapSong & { day_plays: number })[] } | null; // top 5 that day
+  obsession: (RecapSong & { week: string; week_plays: number }) | null;
+  new_artist_count: number;
+  top_new_artist: RecapArtist | null;
+  genre_tagged_plays: number;
+  top_genres: { genre: string; plays: number; artists: number; songs: RecapSong[] }[]; // songs: the genre's top 5
+};
+
+export type RecapStats = RecapStatsRow & { top_tracks: RecapSong[] }; // top 5
+
+export async function getRecapStats(from: Date, to: Date): Promise<RecapStats> {
+  const [row] = await rpc<{ recap_stats: RecapStatsRow }>("recap_stats", {
+    p_from: from.toISOString(),
+    p_to: to.toISOString(),
+  });
+  return { ...row.recap_stats, top_tracks: row.recap_stats.songs.slice(0, 5) };
+}
+
+export async function getRecapMonths() {
+  return rpc<{ month: string; plays: number; artists: number; top_artist: string | null; image_url: string | null }>(
+    "recap_months",
+    {},
+  );
+}
+
 export async function getSyncState(): Promise<SyncState> {
   const [state] = await select<SyncState>(
     "sync_state",
