@@ -1,7 +1,7 @@
 import "server-only";
 import { labeled, query, rpc } from "./db";
 
-// Fills in covers Last.fm didn't send: artist photos (and covers of their
+// Fills in covers the play didn't come with: artist photos (and covers of their
 // songs) from Deezer, other track covers from the iTunes Search API. Both are
 // free and need no key. A result is only used when the artist and title
 // actually match, so a cover version never gets the original's artwork.

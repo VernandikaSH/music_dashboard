@@ -48,7 +48,7 @@ async function Fix({ searchParams }: { searchParams: Promise<SearchParams> }) {
           <span className="tabular text-muted">, {target.plays} plays</span>
         </p>
         <div className="mt-2 text-xs text-ink-2">
-          Received from Last.fm as:
+          Received from the scrobbler as:
           <ul className="mt-1 list-disc pl-5 text-muted">
             {target.rawNames.slice(0, 8).map((n) => (
               <li key={n}>{n}</li>

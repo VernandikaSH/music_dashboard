@@ -9,11 +9,12 @@ function required(name: string): string {
 }
 
 export const env = {
-  get lastfmApiKey() {
-    return required("LASTFM_API_KEY");
+  get listenbrainzUsername() {
+    return required("LISTENBRAINZ_USERNAME").trim();
   },
-  get lastfmUsername() {
-    return required("LASTFM_USERNAME");
+  // Optional: with a token ListenBrainz allows more requests per minute.
+  get listenbrainzToken(): string | null {
+    return process.env.LISTENBRAINZ_TOKEN?.trim() || null;
   },
   get databaseUrl() {
     // Neon connection string: postgresql://user:password@host/db?sslmode=require

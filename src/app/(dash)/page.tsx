@@ -277,7 +277,7 @@ function SyncBar({ sync, now }: { sync: SyncState; now: Date }) {
             {stale && ". The hourly sync may have stopped."}
           </span>
         ) : (
-          <span className="text-muted">Never synced. Press Sync now to fetch your Last.fm history.</span>
+          <span className="text-muted">Never synced. Press Sync now to fetch your ListenBrainz history.</span>
         )}
       </div>
       <SyncButton />

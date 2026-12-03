@@ -327,7 +327,7 @@ export const RECAP_SLIDES: Record<SlideId, Slide> = {
             ))}
           </ol>
           <Rise at={2400}>
-            <p className="text-sm text-ink-2">From Last.fm artist tags. A play counts toward each of its artist’s top genres.</p>
+            <p className="text-sm text-ink-2">From Last.fm and MusicBrainz artist tags. A play counts toward each of its artist’s top genres.</p>
           </Rise>
         </div>
       );

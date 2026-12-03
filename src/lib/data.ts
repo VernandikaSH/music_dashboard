@@ -1,7 +1,7 @@
 import "server-only";
 import { requireLogin } from "./auth";
 import { labeled, query, rpc as callFunction } from "./db";
-import { getNowPlaying as fetchNowPlaying, type NowPlaying } from "./lastfm";
+import { getNowPlaying as fetchNowPlaying, type NowPlaying } from "./listenbrainz";
 import type { VersionType } from "./cleanup";
 import type { Bucket, DateRange } from "./range";
 
@@ -370,7 +370,7 @@ export async function getSyncState(): Promise<SyncState> {
   return state;
 }
 
-// Live from Last.fm on each page load. A failure here should never break the
+// Live from ListenBrainz on each page load. A failure here should never break the
 // page, so it reports "nothing playing" instead.
 export async function getNowPlaying(): Promise<NowPlaying | null> {
   await requireLogin();

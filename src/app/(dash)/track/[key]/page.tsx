@@ -139,7 +139,7 @@ function VersionList({
                 {VERSION_LABEL[v.version_type]}
                 {other && <span className="text-ink-2">: {v.title}</span>}
               </div>
-              <div className="truncate text-sm text-muted" title="The most common name Last.fm received">
+              <div className="truncate text-sm text-muted" title="The most common name the scrobbler sent">
                 {v.example}
               </div>
             </div>

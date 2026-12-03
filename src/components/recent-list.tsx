@@ -34,7 +34,7 @@ export function RecentList({
                 <div className="truncate text-sm text-muted">
                   <ArtistLink artistKey={p.artist_key}>{p.artist_clean}</ArtistLink>
                   {fixed && (
-                    <span title="Fixed by hand. This is what Last.fm received.">
+                    <span title="Fixed by hand. This is what the scrobbler sent.">
                       {", "}fixed from {p.artist_raw} – {p.title_raw}
                     </span>
                   )}

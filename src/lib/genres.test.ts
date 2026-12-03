@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { genresFromTags } from "./genres";
+import { genresFromTags, MUSICBRAINZ_MIN_COUNT, withCountryGenre } from "./genres";
 
 const tags = (s: string) =>
   s.split(", ").map((t) => {
@@ -45,5 +45,32 @@ describe("genresFromTags", () => {
 
   it("handles odd spacing and underscores", () => {
     expect(genresFromTags(tags("Hip_Hop:100,   K-Pop  :50"))).toEqual(["Hip hop", "K-pop"]);
+  });
+});
+
+// Real MusicBrainz genres + tags (vote counts), December 2026.
+describe("genresFromTags with MusicBrainz votes", () => {
+  it("counts single votes", () => {
+    expect(genresFromTags(tags("k-pop:3, dance-pop:1, contemporary r&b:1"), MUSICBRAINZ_MIN_COUNT)).toEqual([
+      "K-pop",
+      "Pop",
+      "R&B",
+    ]);
+  });
+});
+
+describe("withCountryGenre", () => {
+  it("puts Indonesian first for Indonesian artists", () => {
+    expect(withCountryGenre(["Rock"], "ID")).toEqual(["Indonesian", "Rock"]);
+    expect(withCountryGenre([], "ID")).toEqual(["Indonesian"]);
+    expect(withCountryGenre(["Pop", "Indonesian", "Rock"], "ID")).toEqual(["Indonesian", "Pop", "Rock"]);
+  });
+
+  it("uses the country only when the tags gave nothing", () => {
+    expect(withCountryGenre([], "KR")).toEqual(["K-pop"]);
+    expect(withCountryGenre(["R&B", "K-R&B"], "KR")).toEqual(["R&B", "K-R&B"]);
+    expect(withCountryGenre([], "TW")).toEqual(["C-pop"]);
+    expect(withCountryGenre([], "GB")).toEqual([]);
+    expect(withCountryGenre([], null)).toEqual([]);
   });
 });

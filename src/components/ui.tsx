@@ -58,7 +58,7 @@ export function Sticker({
   );
 }
 
-// Album cover from Last.fm, or a lettered tile when there is none.
+// Album cover (Last.fm, Cover Art Archive or a lookup), or a lettered tile when there is none.
 export function Cover({
   src,
   name,

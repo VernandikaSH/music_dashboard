@@ -33,7 +33,7 @@ create table if not exists plays (
   album_raw        text not null default '',
   channel_raw      text,               -- Takeout plays only
   video_id         text,               -- Takeout plays only
-  source           text not null check (source in ('lastfm', 'takeout', 'spotify_export')),
+  source           text not null,      -- see plays_source_check below
   artist_clean     text,               -- set by the plays_set_keys trigger
   title_clean      text,               -- set by the plays_set_keys trigger
   artist_key       text not null,      -- set by the plays_set_keys trigger
@@ -48,7 +48,20 @@ create table if not exists plays (
 -- Upgrades for databases created before these columns existed.
 alter table plays add column if not exists artist_clean text;
 alter table plays add column if not exists title_clean text;
-alter table plays add column if not exists image_url text;  -- Last.fm cover art, when it has one
+alter table plays add column if not exists image_url text;  -- cover sent with the play (Last.fm, or Cover Art Archive via ListenBrainz)
+
+-- Where a play came from. Last.fm until 2026-12-01 (its API then needed Pro),
+-- ListenBrainz after that.
+alter table plays drop constraint if exists plays_source_check;
+alter table plays add constraint plays_source_check check (source in (
+  'lastfm', 'listenbrainz', 'takeout', 'spotify_export'
+));
+
+-- MusicBrainz IDs that ListenBrainz matched the play to (null = not matched,
+-- or the play came from Last.fm). ListenBrainz matches a few minutes after a
+-- listen arrives, so sync fills these in for plays it sees again.
+alter table plays add column if not exists recording_mbid text;
+alter table plays add column if not exists artist_mbids text[];
 
 -- Phase 2 cleanup (src/lib/cleanup.ts). null = not cleaned yet; the trigger
 -- then falls back to the raw names.
@@ -174,7 +187,7 @@ create table if not exists merge_dismissals (
   primary key (kind, from_key, to_key)
 );
 
--- Genres per artist from Last.fm tags, mapped to a fixed list
+-- Genres per artist from Last.fm tags (before 2026-12) or MusicBrainz, mapped to a fixed list
 -- (src/lib/genres.ts), strongest first. Empty = looked up, no genre found.
 create table if not exists artist_genres (
   artist_key  text primary key,
@@ -516,7 +529,7 @@ drop view if exists visible_plays;
 drop view if exists plays_with_status;
 
 -- album: the play's own album, else the one its track borrows (refresh_tracks).
--- cover_url: the play's own Last.fm cover, else a looked-up track cover, else
+-- cover_url: the play's own cover (Last.fm or Cover Art Archive), else a looked-up track cover, else
 -- the artist photo.
 -- duration_s: the track's looked-up length; null = unknown (est_seconds guesses).
 -- recognized: null until looked up; false = neither Last.fm nor MusicBrainz

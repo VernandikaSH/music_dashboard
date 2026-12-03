@@ -62,7 +62,7 @@ async function Blocklist() {
                   <button
                     type="submit"
                     className="rounded-md border-2 border-cobalt px-2 py-0.5 text-xs font-medium text-cobalt hover:bg-cobalt-soft"
-                    title="Remove this fix and go back to the name Last.fm sent"
+                    title="Remove this fix and go back to the name the scrobbler sent"
                   >
                     Undo
                   </button>

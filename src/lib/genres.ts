@@ -1,9 +1,10 @@
-// Turns an artist's Last.fm tags into real genres. Tags are free-form: they
-// mix genres with nationalities ("Korean"), labels ("jyp"), the artist's own
-// name and junk ("seen live", "male vocalists"). Only tags on this list
-// count; everything else is ignored. Spellings are merged ("Kpop" = "k-pop").
+// Turns an artist's tags into real genres. Tags came from Last.fm until
+// 2026-12 and from MusicBrainz since. They are free-form: they mix genres
+// with nationalities ("Korean"), labels ("jyp"), the artist's own name and
+// junk ("seen live", "male vocalists"). Only tags on this list count;
+// everything else is ignored. Spellings are merged ("Kpop" = "k-pop").
 //
-// Order matters only for display: an artist's genres keep Last.fm's order
+// Order matters only for display: an artist's genres keep the tag order
 // (strongest tag first).
 
 const GENRES: [genre: string, tags: string[]][] = [
@@ -39,11 +40,13 @@ const GENRES: [genre: string, tags: string[]][] = [
 const BY_TAG = new Map(GENRES.flatMap(([genre, tags]) => tags.map((t) => [t, genre] as const)));
 
 // Last.fm scores tags 0–100 relative to the artist's strongest tag. Weak tags
-// are a few listeners' opinion.
-const MIN_COUNT = 10;
+// are a few listeners' opinion. MusicBrainz counts votes instead, and most
+// artists have only one or two, so any vote counts there.
+export const LASTFM_MIN_COUNT = 10;
+export const MUSICBRAINZ_MIN_COUNT = 1;
 const MAX_GENRES = 3;
 
-export type LastfmTag = { name: string; count: number };
+export type Tag = { name: string; count: number };
 
 function normalizeTag(name: string): string {
   return name.toLowerCase().replace(/[_]+/g, " ").replace(/\s+/g, " ").trim();
@@ -51,13 +54,38 @@ function normalizeTag(name: string): string {
 
 // [{name: "Korean", count: 100}, {name: "k-pop", count: 84}, {name: "k-rock", count: 47}, ...]
 //   -> ["K-pop", "K-rock", "Rock"]
-export function genresFromTags(tags: LastfmTag[]): string[] {
+export function genresFromTags(tags: Tag[], minCount = LASTFM_MIN_COUNT): string[] {
   const genres: string[] = [];
   for (const tag of tags) {
-    if (tag.count < MIN_COUNT) continue;
+    if (tag.count < minCount) continue;
     const genre = BY_TAG.get(normalizeTag(tag.name));
     if (genre && !genres.includes(genre)) genres.push(genre);
     if (genres.length === MAX_GENRES) break;
   }
   return genres;
+}
+
+// MusicBrainz has few tags for Indonesian artists and for smaller Asian
+// acts, but it knows where an artist is from. The scene genres that stand for
+// a country ("Indonesian", "K-pop", ...) come from that:
+// - Indonesia: "Indonesian" always, first. On Last.fm it was the strongest
+//   tag of nearly every Indonesian artist.
+// - the others only when no tag gave a genre at all, because "Korean"
+//   doesn't always mean K-pop (K-indie, K-rock, ...) and the tags know better.
+const COUNTRY_GENRES: Record<string, string> = {
+  KR: "K-pop",
+  JP: "J-pop",
+  CN: "C-pop",
+  TW: "C-pop",
+  HK: "C-pop",
+  TH: "Thai pop",
+};
+
+// genres from the tags + country -> the artist's genres
+export function withCountryGenre(genres: string[], country: string | null): string[] {
+  if (country === "ID") {
+    return ["Indonesian", ...genres.filter((g) => g !== "Indonesian")].slice(0, MAX_GENRES);
+  }
+  const fallback = country ? COUNTRY_GENRES[country] : undefined;
+  return genres.length === 0 && fallback ? [fallback] : genres;
 }

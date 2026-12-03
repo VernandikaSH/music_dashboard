@@ -1,4 +1,4 @@
-name: Sync Last.fm
+name: Sync listens
 
 on:
   schedule:

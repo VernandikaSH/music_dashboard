@@ -35,7 +35,7 @@ async function Review({ searchParams }: { searchParams: Promise<SearchParams> })
       >
         {queue.total === 0 ? (
           <p className="py-6 text-sm text-muted">
-            Nothing to review. Teasers, reactions, and songs that neither Last.fm nor MusicBrainz knows show up here.
+            Nothing to review. Teasers, reactions, and songs MusicBrainz doesn’t know show up here.
           </p>
         ) : (
           <ul className="divide-y divide-hair">
@@ -52,7 +52,7 @@ async function Review({ searchParams }: { searchParams: Promise<SearchParams> })
                       </span>
                     </p>
                     <p className="truncate text-xs text-muted">
-                      {t.by_title ? "Title looks like a teaser, reaction, or behind-the-scenes" : "Not found on Last.fm or MusicBrainz"}
+                      {t.by_title ? "Title looks like a teaser, reaction, or behind-the-scenes" : "Not found on MusicBrainz"}
                       {" · "}
                       {t.raw_name}
                     </p>

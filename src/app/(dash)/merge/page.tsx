@@ -104,7 +104,7 @@ async function Merge({ searchParams }: { searchParams: Promise<SearchParams> }) 
         ) : (
           <p className="mb-4 text-sm text-ink-2">
             Search for the wrong entry, pick it, then pick the one it should become. Searches names as shown and as
-            received from Last.fm.
+            received from the scrobbler.
           </p>
         )}
 

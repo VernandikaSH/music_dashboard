@@ -1,20 +1,20 @@
 import "server-only";
 import { labeled, query, rpc } from "./db";
 import { fillMissingCovers } from "./covers";
-import { getRecentTracksPage } from "./lastfm";
+import { getListensPage } from "./listenbrainz";
 import { cleanHistory, cleanupColumns } from "./clean-history";
 import { runGenreLookups, runLookups } from "./lookups";
 
-// Phone scrobbles can reach Last.fm hours late with their original play time,
-// so every sync looks back this far before the newest saved play.
-const LOOKBACK_S = 24 * 60 * 60;
-// Last.fm allows about 5 requests per second.
-const PAGE_DELAY_MS = 250;
+// Phone scrobbles can arrive hours late with their original play time, and
+// ListenBrainz matches listens to MusicBrainz a little after they arrive, so
+// every sync looks back this far before the newest saved play.
+// 48 hours: in December 2026 ListenBrainz took up to 2 hours to store a listen.
+const LOOKBACK_S = 48 * 60 * 60;
 
-// Time for Last.fm / MusicBrainz lookups per sync, leaving room in the 60 s
-// route limit for saving plays and covers. Backlogs catch up over a few runs.
+// Time for MusicBrainz lookups per sync, leaving room in the 60 s route limit
+// for saving plays and covers. Backlogs catch up over a few runs.
 const LOOKUP_BUDGET_MS = 15_000;
-// Artist genres (Last.fm tags) for the recap. Usually only new artists.
+// Artist genres (MusicBrainz tags) for the recap. Usually only new artists.
 const GENRE_BUDGET_MS = 8_000;
 
 export type SyncResult = {
@@ -26,20 +26,29 @@ export type SyncResult = {
   genres: number;
 };
 
-// New plays from a jsonb array; ones already saved are skipped. Keys and
-// cleaned names are filled in by the plays_set_keys trigger.
+// New plays from a jsonb array. Keys and cleaned names are filled in by the
+// plays_set_keys trigger. A play already saved is left alone, except that it
+// gets its MusicBrainz match (and the cover that came with it) once
+// ListenBrainz has one. Returns one row per play inserted or updated.
 const INSERT_PLAYS = `
   insert into plays (played_at, artist_raw, title_raw, album_raw, image_url, source,
+                     recording_mbid, artist_mbids,
                      artist_auto, title_auto, version_type, maybe_not_music, artist_unknown, cleanup_version)
   select played_at, artist_raw, title_raw, album_raw, image_url, source,
+         recording_mbid, artist_mbids,
          artist_auto, title_auto, version_type, maybe_not_music, artist_unknown, cleanup_version
   from jsonb_to_recordset($1::jsonb) as r(
     played_at timestamptz, artist_raw text, title_raw text, album_raw text, image_url text, source text,
+    recording_mbid text, artist_mbids text[],
     artist_auto text, title_auto text, version_type text, maybe_not_music boolean, artist_unknown boolean,
     cleanup_version integer
   )
-  on conflict (source, played_at, artist_raw, title_raw) do nothing
-  returning id`;
+  on conflict (source, played_at, artist_raw, title_raw) do update
+    set recording_mbid = excluded.recording_mbid,
+        artist_mbids = excluded.artist_mbids,
+        image_url = coalesce(plays.image_url, excluded.image_url)
+    where plays.recording_mbid is null and excluded.recording_mbid is not null
+  returning (xmax = 0) as inserted`;
 
 async function recordError(message: string) {
   await query("update sync_state set last_run_at = now(), last_error = $1 where id = 1", [message]);
@@ -64,40 +73,52 @@ export async function runSync(): Promise<SyncResult> {
 
   let inserted = 0;
   let newest = lastPlayedAt;
-  let page = 1;
-  let totalPages = 1;
+  let pages = 0;
+  // Pages go back in time: each asks for listens played before the oldest
+  // one on the previous page, until a page reaches `from` or runs out.
+  let before: number | undefined;
 
   try {
-    do {
-      if (page > 1) await new Promise((r) => setTimeout(r, PAGE_DELAY_MS));
-      const result = await getRecentTracksPage(page, from);
-      totalPages = result.totalPages;
+    for (;;) {
+      const result = await getListensPage(before);
+      pages++;
 
-      if (result.scrobbles.length > 0) {
+      if (result.listens.length > 0) {
         // Keys and cleaned names are filled in by the plays_set_keys trigger
         // from the cleanup columns, with manual fixes (aliases) on top.
-        const rows = result.scrobbles.map((s) => ({
-          played_at: s.playedAt.toISOString(),
-          artist_raw: s.artist,
-          title_raw: s.title,
-          album_raw: s.album,
-          image_url: s.imageUrl,
-          source: "lastfm",
-          ...cleanupColumns({ artist: s.artist, title: s.title, album: s.album }),
+        const rows = result.listens.map((l) => ({
+          played_at: l.playedAt.toISOString(),
+          artist_raw: l.artist,
+          title_raw: l.title,
+          album_raw: l.album,
+          image_url: l.imageUrl,
+          source: "listenbrainz",
+          recording_mbid: l.recordingMbid,
+          artist_mbids: l.artistMbids.length ? l.artistMbids : null,
+          ...cleanupColumns({ artist: l.artist, title: l.title, album: l.album }),
         }));
-        const saved = await labeled("Saving plays", query(INSERT_PLAYS, [JSON.stringify(rows)]));
-        inserted += saved.length;
+        const saved = await labeled(
+          "Saving plays",
+          query<{ inserted: boolean }>(INSERT_PLAYS, [JSON.stringify(rows)]),
+        );
+        const added = saved.filter((r) => r.inserted).length;
+        inserted += added;
 
-        if (saved.length < rows.length) {
+        if (added < rows.length) {
           await labeled("Saving covers", rpc("fill_images", { p_rows: rows }));
         }
 
-        for (const s of result.scrobbles) {
-          if (!newest || s.playedAt > newest) newest = s.playedAt;
+        for (const l of result.listens) {
+          if (!newest || l.playedAt > newest) newest = l.playedAt;
         }
       }
-      page++;
-    } while (page <= totalPages);
+
+      if (!result.full || result.oldest === null) break;
+      if (from !== undefined && result.oldest < from) break;
+      // Guard against a page that doesn't move back in time.
+      if (before !== undefined && result.oldest >= before) break;
+      before = result.oldest;
+    }
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     // last_played_at is left alone so the next run retries the same window.
@@ -147,5 +168,5 @@ export async function runSync(): Promise<SyncResult> {
     // retried on the next sync
   }
 
-  return { inserted, pages: totalPages, covers, cleaned, lookups, genres };
+  return { inserted, pages, covers, cleaned, lookups, genres };
 }
