@@ -33,7 +33,7 @@ export function RankedList({
         return (
           <li key={row.key} className="group flex items-center gap-3 py-2.5">
             <span
-              className={`tabular w-9 shrink-0 text-right font-display text-2xl leading-none font-extrabold tracking-tight ${
+              className={`tabular w-7 shrink-0 text-right font-display text-xl leading-none font-extrabold tracking-tight sm:w-9 sm:text-2xl ${
                 rank === 1 ? "text-cobalt" : "text-ink"
               }`}
             >
@@ -44,10 +44,9 @@ export function RankedList({
               <div className="truncate font-medium">{row.primary}</div>
               {row.secondary && <div className="truncate text-sm text-muted">{row.secondary}</div>}
             </div>
-            {row.action && (
-              <div className="flex gap-1 opacity-0 group-hover:opacity-100 focus-within:opacity-100">{row.action}</div>
-            )}
-            <span className="tabular w-14 shrink-0 text-right font-display text-lg font-bold">{row.plays}</span>
+            {/* No room on phones; the artist and track pages have the same buttons. */}
+            {row.action && <div className="hover-reveal hidden gap-1 sm:flex">{row.action}</div>}
+            <span className="tabular w-10 shrink-0 text-right font-display text-lg font-bold sm:w-14">{row.plays}</span>
           </li>
         );
       })}

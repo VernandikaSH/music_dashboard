@@ -2,6 +2,7 @@ import { connection } from "next/server";
 import { Suspense } from "react";
 import { keepTrack, unkeepTrack } from "@/app/actions";
 import { BlockButton } from "@/components/block-button";
+import { FixLink } from "@/components/fix-link";
 import { Pagination } from "@/components/pagination";
 import { ArtistLink } from "@/components/ranked-list";
 import { Card } from "@/components/ui";
@@ -67,6 +68,9 @@ async function Review({ searchParams }: { searchParams: Promise<SearchParams> })
                       Keep
                     </button>
                   </form>
+                  <FixLink kind="track" value={t.track_key} next={page > 1 ? `/review?page=${page}` : "/review"}>
+                    Fix name
+                  </FixLink>
                   <BlockButton kind="track" value={t.track_key} label={label} blocked={false} />
                 </li>
               );
@@ -82,7 +86,7 @@ async function Review({ searchParams }: { searchParams: Promise<SearchParams> })
             {kept.map((k) => (
               <li key={k.track_key} className="flex items-center gap-3 py-2">
                 <span className="min-w-0 flex-1 truncate text-sm">{k.label}</span>
-                <span className="text-xs text-muted">{formatDate(k.created_at)}</span>
+                <span className="hidden text-xs text-muted sm:inline">{formatDate(k.created_at)}</span>
                 <form action={unkeepTrack}>
                   <input type="hidden" name="key" value={k.track_key} />
                   <button type="submit" className={smallBtn} title="Put it back in the review list">

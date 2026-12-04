@@ -106,7 +106,7 @@ async function Overview({ searchParams }: { searchParams: Promise<SearchParams> 
   return (
     <>
       <div className="flex flex-wrap items-end justify-between gap-x-8 gap-y-4">
-        <dl className="flex gap-8">
+        <dl className="grid grid-cols-2 gap-x-8 gap-y-3 sm:flex">
           <Stat label="plays" value={summary.plays} />
           <Stat label="artists" value={summary.artists} />
           <Stat label="tracks" value={summary.tracks} />
@@ -218,7 +218,7 @@ function NumberOne({ artist, range }: { artist: TopArtist | undefined; range: Da
           <Cover src={artist.image_url} name={artist.artist} size={132} className="border-[#141414]" />
           <Link
             href={`/artist/${encodeURIComponent(artist.artist_key)}`}
-            className="mt-5 font-display text-5xl leading-[0.95] font-extrabold tracking-tight break-words hover:underline"
+            className="mt-5 font-display text-4xl leading-[0.95] font-extrabold tracking-tight break-words hover:underline sm:text-5xl"
           >
             {artist.artist}
           </Link>

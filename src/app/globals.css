@@ -86,6 +86,26 @@ body {
   color: var(--ink);
 }
 
+/* Rows that scroll sideways on phones (nav, range presets) without a bar. */
+@utility no-scrollbar {
+  scrollbar-width: none;
+  &::-webkit-scrollbar {
+    display: none;
+  }
+}
+
+/* Row actions (Fix, Hide) fade in on hover with a mouse. Touch screens have
+   no hover, so there they are always shown. */
+@utility hover-reveal {
+  @media (pointer: fine) {
+    opacity: 0;
+    :where(.group):hover &,
+    &:focus-within {
+      opacity: 1;
+    }
+  }
+}
+
 .tabular {
   font-variant-numeric: tabular-nums;
 }

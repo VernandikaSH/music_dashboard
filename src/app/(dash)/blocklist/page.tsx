@@ -32,7 +32,7 @@ async function Blocklist() {
               <li key={`${e.kind}:${e.value}`} className="flex items-center gap-3 py-2">
                 <span className="w-16 shrink-0 text-xs text-muted">{KIND_LABEL[e.kind]}</span>
                 <span className="min-w-0 flex-1 truncate text-sm">{e.label}</span>
-                <span className="text-xs text-muted">{formatDate(e.created_at)}</span>
+                <span className="hidden text-xs text-muted sm:inline">{formatDate(e.created_at)}</span>
                 <BlockButton kind={e.kind} value={e.value} label={e.label} blocked />
               </li>
             ))}
@@ -55,7 +55,7 @@ async function Blocklist() {
                   <span className="text-muted"> → </span>
                   {a.kind === "track" ? `${a.to_artist} – ${a.to_title}` : a.to_artist}
                 </span>
-                <span className="text-xs text-muted">{formatDate(a.created_at)}</span>
+                <span className="hidden text-xs text-muted sm:inline">{formatDate(a.created_at)}</span>
                 <form action={removeAlias}>
                   <input type="hidden" name="kind" value={a.kind} />
                   <input type="hidden" name="from_key" value={a.from_key} />

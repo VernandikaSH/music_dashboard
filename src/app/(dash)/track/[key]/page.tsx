@@ -60,10 +60,10 @@ async function Track({
 
   return (
     <div className="flex flex-col gap-5">
-      <Card className="flex flex-wrap items-end gap-6">
+      <Card className="flex flex-col gap-4 sm:flex-row sm:flex-wrap sm:items-end sm:gap-6">
         <Cover src={summary?.image_url} name={summary?.title ?? trackKey} size={140} />
         <div className="min-w-0 flex-1">
-          <h1 className="font-display text-5xl leading-[0.95] font-extrabold tracking-tight break-words">
+          <h1 className="font-display text-4xl leading-[0.95] font-extrabold tracking-tight break-words sm:text-5xl">
             {summary?.title ?? trackKey}
           </h1>
           {summary ? (
@@ -133,7 +133,7 @@ function VersionList({
         const other = v.track_key !== trackKey; // a remix or edit with its own entry
         const share = Math.round((Number(v.plays) / total) * 100);
         return (
-          <li key={`${v.track_key}|${v.version_type}`} className="group flex items-center gap-3 py-2.5">
+          <li key={`${v.track_key}|${v.version_type}`} className="group flex flex-wrap items-center gap-x-3 gap-y-1.5 py-2.5 sm:flex-nowrap">
             <div className="min-w-0 flex-1">
               <div className="truncate font-medium">
                 {VERSION_LABEL[v.version_type]}
@@ -144,7 +144,7 @@ function VersionList({
               </div>
             </div>
             {other && (
-              <div className="flex gap-1 opacity-0 group-hover:opacity-100 focus-within:opacity-100">
+              <div className="hover-reveal flex gap-1 max-sm:order-last max-sm:basis-full">
                 <FixLink kind="track" value={v.track_key} next={next} />
                 <BlockButton
                   kind="track"

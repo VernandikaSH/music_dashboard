@@ -108,8 +108,23 @@ type MbRecording = {
 
 export type RecordingMatch = { title: string; durationS: number | null };
 
+const TITLE_BRACKETS = /[([（【]([^()[\]（）【】]*)[)\]）】]/g;
+
+// Does a MusicBrainz title match my title? It may add words after it
+// ("Love Dive (Sped Up)"), and K-pop titles are often listed in two scripts,
+// so the part inside or outside the brackets also counts: "특 (S-Class)"
+// matches "S-Class" and "특".
+function titleMatches(mbTitle: string, key: string): boolean {
+  const full = matchKey(mbTitle);
+  if (full === key || full.startsWith(key)) return true;
+  const inside = [...mbTitle.matchAll(TITLE_BRACKETS)].map((m) => m[1]);
+  const outside = mbTitle.replace(TITLE_BRACKETS, " ");
+  return [outside, ...inside].some((part) => matchKey(part) === key);
+}
+
 // A recording by this artist with this title. The artist must match one of
-// the credited names; the title may have extra words ("삐딱하게 (Crooked)").
+// the credited names; the title may have extra words ("삐딱하게 (Crooked)")
+// or be listed in two scripts ("특 (S-Class)").
 export async function findRecording(artist: string, title: string): Promise<RecordingMatch | null> {
   const { recordings = [] } = await search<{ recordings?: MbRecording[] }>(
     "recording",
@@ -120,8 +135,7 @@ export async function findRecording(artist: string, title: string): Promise<Reco
   const hit = recordings.find((r) => {
     if (r.score < 90) return false;
     const names = (r["artist-credit"] ?? []).flatMap((c) => [c.name, c.artist.name, c.artist["sort-name"]]);
-    const rt = matchKey(r.title);
-    return names.some((n) => matchKey(n) === a) && (rt === t || rt.startsWith(t));
+    return names.some((n) => matchKey(n) === a) && titleMatches(r.title, t);
   });
   if (!hit) return null;
   return { title: hit.title, durationS: hit.length ? Math.round(hit.length / 1000) : null };

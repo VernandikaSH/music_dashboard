@@ -27,6 +27,7 @@ export type RecentPlay = {
   title_raw: string;
   artist_clean: string;
   title_clean: string;
+  title_note: string | null; // "Cover by X", "feat. Y": typed into a track fix
   album_raw: string;
   image_url: string | null;
   artist_key: string;
@@ -217,6 +218,80 @@ export async function searchEntries(kind: MergeKind, query: string, limit: numbe
   return rpc<SearchEntry>("search_entries", { p_kind: kind, p_query: query, p_limit: limit });
 }
 
+export type SongResult = {
+  track_key: string;
+  base_track_key: string;
+  artist_key: string;
+  artist: string;
+  title: string;
+  image_url: string | null;
+  plays: number;
+  hidden: boolean;
+};
+export type ArtistResult = { artist_key: string; artist: string; image_url: string | null; plays: number };
+
+// Every word must appear somewhere in the artist or title, as shown or as
+// received, so "stray kids s-class" and "s-class stray" both find the song.
+function searchWords(q: string): string[] {
+  return q
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 8)
+    .map((w) => `%${w.replace(/[\\%_]/g, "\\$&")}%`);
+}
+
+// Hidden songs are included (and flagged) so they can be found and unhidden;
+// duplicate plays never count.
+export async function searchSongs(q: string, limit: number): Promise<SongResult[]> {
+  const words = searchWords(q);
+  if (words.length === 0) return [];
+  return select<SongResult>(
+    "song search",
+    `select
+       v.track_key,
+       mode() within group (order by v.base_track_key) as base_track_key,
+       mode() within group (order by v.artist_key) as artist_key,
+       mode() within group (order by v.artist_clean) as artist,
+       mode() within group (order by v.title_clean) as title,
+       mode() within group (order by v.cover_url) filter (where v.cover_url is not null) as image_url,
+       count(*) as plays,
+       bool_and(v.is_blocked) as hidden
+     from plays_with_status v
+     where not v.is_duplicate
+     group by v.track_key
+     having bool_or((
+       select bool_and(concat_ws(' ', v.artist_clean, v.title_clean, v.title_note, v.artist_raw, v.title_raw) ilike w)
+       from unnest($1::text[]) as w
+     ))
+     order by hidden, plays desc
+     limit $2`,
+    [words, limit],
+  );
+}
+
+export async function searchArtists(q: string, limit: number): Promise<ArtistResult[]> {
+  const words = searchWords(q);
+  if (words.length === 0) return [];
+  return select<ArtistResult>(
+    "artist search",
+    `select
+       v.artist_key,
+       mode() within group (order by v.artist_clean) as artist,
+       mode() within group (order by v.artist_image_url) filter (where v.artist_image_url is not null) as image_url,
+       count(*) as plays
+     from visible_plays v
+     group by v.artist_key
+     having bool_or((
+       select bool_and(concat_ws(' ', v.artist_clean, v.artist_raw) ilike w)
+       from unnest($1::text[]) as w
+     ))
+     order by plays desc
+     limit $2`,
+    [words, limit],
+  );
+}
+
 export async function getMergeSuggestions(limit: number) {
   return rpc<MergeSuggestion>("merge_suggestions", { p_limit: limit });
 }
@@ -225,7 +300,7 @@ export async function getRecentPlays(limit: number, offset = 0): Promise<Paged<R
   const [rows, [count]] = await Promise.all([
     select<RecentPlay>(
       "recent plays",
-      `select id, played_at, artist_raw, title_raw, artist_clean, title_clean, album_raw,
+      `select id, played_at, artist_raw, title_raw, artist_clean, title_clean, title_note, album_raw,
               cover_url as image_url, artist_key, track_key, is_blocked, is_duplicate
        from plays_with_status
        order by played_at desc
@@ -272,9 +347,15 @@ export async function getKeptTracks(): Promise<KeptTrack[]> {
 // What the fix page shows: the current name and every raw spelling behind it.
 export async function getFixTarget(kind: "artist" | "track", key: string): Promise<FixTarget | null> {
   const column = kind === "artist" ? "artist_key" : "track_key";
-  const data = await select<{ artist_raw: string; title_raw: string; artist_clean: string; title_clean: string }>(
+  const data = await select<{
+    artist_raw: string;
+    title_raw: string;
+    artist_clean: string;
+    title_clean: string;
+    title_note: string | null;
+  }>(
     "fix target",
-    `select artist_raw, title_raw, artist_clean, title_clean from plays where ${column} = $1 limit 5000`,
+    `select artist_raw, title_raw, artist_clean, title_clean, title_note from plays where ${column} = $1 limit 5000`,
     [key],
   );
   if (data.length === 0) return null;
@@ -282,7 +363,9 @@ export async function getFixTarget(kind: "artist" | "track", key: string): Promi
   const counts = new Map<string, number>();
   const raw = new Set<string>();
   for (const p of data) {
-    const name = kind === "artist" ? p.artist_clean : `${p.artist_clean}\u0000${p.title_clean}`;
+    // A label from an earlier fix goes back into the title, so saving again keeps it.
+    const title = p.title_note ? `${p.title_clean} (${p.title_note})` : p.title_clean;
+    const name = kind === "artist" ? p.artist_clean : `${p.artist_clean}\u0000${title}`;
     counts.set(name, (counts.get(name) ?? 0) + 1);
     raw.add(kind === "artist" ? p.artist_raw : `${p.artist_raw} – ${p.title_raw}`);
   }

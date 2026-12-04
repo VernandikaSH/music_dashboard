@@ -46,10 +46,10 @@ async function Artist({
 
   return (
     <div className="flex flex-col gap-5">
-      <Card className="flex flex-wrap items-end gap-6">
+      <Card className="flex flex-col gap-4 sm:flex-row sm:flex-wrap sm:items-end sm:gap-6">
         <Cover src={tracks.rows[0]?.image_url} name={summary?.artist ?? artistKey} size={140} />
         <div className="min-w-0 flex-1">
-          <h1 className="font-display text-5xl leading-[0.95] font-extrabold tracking-tight break-words">
+          <h1 className="font-display text-4xl leading-[0.95] font-extrabold tracking-tight break-words sm:text-5xl">
             {summary?.artist ?? artistKey}
           </h1>
           {summary ? (

@@ -57,7 +57,13 @@ async function Fix({ searchParams }: { searchParams: Promise<SearchParams> }) {
           </ul>
         </div>
 
-        <form action={kind === "track" ? fixTrack : fixArtist} className="mt-5 flex flex-col gap-3">
+        {/* Next keeps this page alive between visits (Activity), inputs
+            included, so the key starts a fresh form for each track or artist. */}
+        <form
+          key={`${kind}:${key}:${target.artist}:${target.title ?? ""}`}
+          action={kind === "track" ? fixTrack : fixArtist}
+          className="mt-5 flex flex-col gap-3"
+        >
           <input type="hidden" name="key" value={key} />
           <input type="hidden" name="next" value={next} />
           <label className="flex flex-col gap-1.5 text-sm">
@@ -85,7 +91,7 @@ async function Fix({ searchParams }: { searchParams: Promise<SearchParams> }) {
           <p className="text-xs text-muted">
             {kind === "artist"
               ? "Type another artist's exact name to merge into them. Applies to past and future plays."
-              : "Applies to past and future plays of this track. Pick an existing artist name to merge."}{" "}
+              : "Applies to past and future plays of this track. Pick an existing artist name to merge. For a cover, give the original artist and add (Cover by …) after the title; (feat. …) works the same way. It still counts as the song, with the label shown next to the play."}{" "}
             The original data is kept, and you can undo this on the Hidden & fixed page.
           </p>
           <div className="flex items-center gap-3">

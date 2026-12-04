@@ -86,6 +86,11 @@ create index if not exists plays_lookup_track_key_idx on plays (lookup_track_key
 -- by the trigger. Equal to track_key for everything but remixes and edits.
 -- Charts can group on it to merge remixes into the original.
 alter table plays add column if not exists base_track_key text;
+
+-- A label typed into a track fix, e.g. "Cover by Jung Seung Hwan" or
+-- "feat. Y" from "Song (Cover by Jung Seung Hwan)". Kept out of title_clean
+-- so the play still counts as the song; shown next to the play.
+alter table plays add column if not exists title_note text;
 create index if not exists plays_base_track_key_idx on plays (base_track_key, played_at);
 
 create index if not exists plays_played_at_idx on plays (played_at desc);
@@ -236,6 +241,37 @@ language sql immutable as $$
   )), ''), s);
 $$;
 
+-- "Song (Cover by X) (feat. Y)" -> title "Song", note "Cover by X, feat. Y".
+-- Brackets with cover / feat words become the note (remix brackets stay in the
+-- title: remixes are separate entries), and so does a trailing "feat. Y".
+create or replace function split_title_labels(s text, out title text, out note text)
+language plpgsql immutable as $$
+declare
+  m text;
+  notes text[] := '{}';
+begin
+  title := s;
+  for m in select (regexp_matches(s, '[(\[【][^()\[\]【】]*[)\]】]', 'g'))[1] loop
+    if m ~* '(^|[^a-z])(cover|covered by|original by|feat\.?|ft\.|featuring)([^a-z]|$)'
+       and m !~* '(remix|sped ?up|slowed|nightcore|reverb)' then
+      title := replace(title, m, '');
+      notes := notes || btrim(substr(m, 2, length(m) - 2));
+    end if;
+  end loop;
+  m := (regexp_match(title, '\s((?:feat\.?|ft\.|featuring)\s+[^()\[\]【】]+)$', 'i'))[1];
+  if m is not null then
+    title := left(title, length(title) - length(m));
+    notes := notes || btrim(m);
+  end if;
+  title := btrim(regexp_replace(title, '\s+', ' ', 'g'));
+  if title = '' then
+    title := s;
+    notes := '{}';
+  end if;
+  note := nullif(array_to_string(notes, ', '), '');
+end;
+$$;
+
 create or replace function plays_set_keys()
 returns trigger
 language plpgsql as $$
@@ -243,8 +279,10 @@ declare
   raw_artist_key text := normalize_key(new.artist_raw);
   raw_track_key  text := raw_artist_key || '|' || normalize_key(new.title_raw);
   fix record;
+  parts record;
   looked_up text;
 begin
+  new.title_note := null;
   new.artist_clean := coalesce(nullif(new.artist_auto, ''), new.artist_raw);
   new.title_clean  := coalesce(nullif(new.title_auto, ''), new.title_raw);
 
@@ -259,7 +297,14 @@ begin
   select to_artist, to_title into fix from aliases where kind = 'track' and from_key = raw_track_key;
   if found then
     new.artist_clean := fix.to_artist;
-    new.title_clean  := coalesce(fix.to_title, new.title_clean);
+    if fix.to_title is not null then
+      select * into parts from split_title_labels(fix.to_title);
+      new.title_clean := parts.title;
+      new.title_note  := parts.note;
+      if parts.note ~* '(^|[^a-z])(cover|covered by|original by)([^a-z]|$)' then
+        new.version_type := 'cover';
+      end if;
+    end if;
   end if;
 
   new.artist_key := normalize_key(new.artist_clean);
@@ -533,8 +578,9 @@ drop view if exists plays_with_status;
 -- the artist photo.
 -- duration_s: the track's looked-up length; null = unknown (est_seconds guesses).
 -- recognized: null until looked up; false = neither Last.fm nor MusicBrainz
--- knows it. needs_review: flagged "maybe not music" and not kept yet. Covers
--- are only flagged by title words: YouTube covers are rarely in either catalog.
+-- knows it. needs_review: flagged "maybe not music", not kept, and not fixed
+-- by hand (a fix names the real song, so it is music). Covers are only
+-- flagged by title words: YouTube covers are rarely in either catalog.
 create view plays_with_status with (security_invoker = true) as
 select
   p.*,
@@ -544,7 +590,12 @@ select
   coalesce(t.duration_s, (lc.result->>'duration_s')::integer) as duration_s,
   (lc.result->>'recognized')::boolean as recognized,
   (p.maybe_not_music or ((lc.result->>'recognized')::boolean is false and p.version_type <> 'cover'))
-    and not exists (select 1 from kept_tracks k where k.track_key = p.track_key) as needs_review,
+    and not exists (select 1 from kept_tracks k where k.track_key = p.track_key)
+    and not exists (
+      select 1 from aliases al
+      where al.kind = 'track'
+        and al.from_key = normalize_key(p.artist_raw) || '|' || normalize_key(p.title_raw)
+    ) as needs_review,
   exists (
     select 1 from blocklist b
     where (b.kind = 'artist'  and b.value = p.artist_key)
@@ -1177,6 +1228,26 @@ language sql stable as $$
   group by v.artist_key
   order by count(*) desc
   limit p_limit;
+$$;
+
+-- Track fixes whose title carries a label ("Song (Cover by X)") saved before
+-- title_note existed: run them through the trigger again.
+do $$
+declare
+  n integer;
+begin
+  update plays p set artist_raw = artist_raw
+  from aliases a
+  where a.kind = 'track'
+    and a.from_key = normalize_key(p.artist_raw) || '|' || normalize_key(p.title_raw)
+    and (split_title_labels(a.to_title)).note is not null
+    and p.title_note is null;
+  get diagnostics n = row_count;
+  if n > 0 then
+    perform mark_duplicates();
+    perform refresh_tracks();
+  end if;
+end;
 $$;
 
 -- ---------------------------------------------------------------------------

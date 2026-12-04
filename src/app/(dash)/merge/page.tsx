@@ -108,7 +108,7 @@ async function Merge({ searchParams }: { searchParams: Promise<SearchParams> }) 
           </p>
         )}
 
-        <form method="get" action="/merge" className="flex gap-2">
+        <form key={`${kind}:${q}`} method="get" action="/merge" className="flex gap-2">
           {kind === "artist" && <input type="hidden" name="kind" value="artist" />}
           {from && fromTarget && <input type="hidden" name="from" value={from} />}
           <input

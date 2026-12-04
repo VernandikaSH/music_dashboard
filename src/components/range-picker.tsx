@@ -21,7 +21,7 @@ export function RangePicker({
 
   return (
     <div className="flex flex-wrap items-center gap-2">
-      <div className="flex flex-wrap gap-1 rounded-xl border-2 border-outline bg-card p-1 text-sm">
+      <div className="no-scrollbar flex max-w-full gap-1 overflow-x-auto rounded-xl border-2 border-outline bg-card p-1 text-sm">
         {PRESETS.map((p) => {
           const active = range.preset === p.key;
           return (
@@ -29,7 +29,7 @@ export function RangePicker({
               key={p.key}
               href={withQuery(basePath, extra, { range: p.key })}
               aria-current={active ? "true" : undefined}
-              className={`rounded-lg px-3 py-1 font-medium ${
+              className={`shrink-0 rounded-lg px-3 py-1 font-medium whitespace-nowrap ${
                 active ? "bg-ink text-page" : "text-ink-2 hover:bg-card-2 hover:text-ink"
               }`}
             >
@@ -38,10 +38,13 @@ export function RangePicker({
           );
         })}
       </div>
+      {/* Keyed on the range so the dates follow a preset click instead of
+          keeping what the inputs held before (Next preserves page state). */}
       <form
+        key={`${basePath}:${defaultFrom}:${defaultTo}`}
         method="get"
         action={basePath}
-        className={`flex items-center gap-1.5 rounded-xl border-2 bg-card px-2 py-1 text-sm ${
+        className={`flex w-full items-center gap-1.5 rounded-xl border-2 bg-card px-2 py-1 text-sm sm:w-auto ${
           range.preset === "custom" ? "border-cobalt" : "border-outline"
         }`}
       >
@@ -54,7 +57,7 @@ export function RangePicker({
           defaultValue={defaultFrom}
           max={today}
           aria-label="From"
-          className="bg-transparent text-ink-2"
+          className="min-w-0 flex-1 bg-transparent text-ink-2 sm:flex-none"
         />
         <span className="text-muted">–</span>
         <input
@@ -63,7 +66,7 @@ export function RangePicker({
           defaultValue={defaultTo}
           max={today}
           aria-label="To"
-          className="bg-transparent text-ink-2"
+          className="min-w-0 flex-1 bg-transparent text-ink-2 sm:flex-none"
         />
         <button type="submit" className="rounded-lg px-2 py-1 font-medium text-ink-2 hover:bg-card-2 hover:text-ink">
           Apply

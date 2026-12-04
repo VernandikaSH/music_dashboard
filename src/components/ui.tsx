@@ -18,9 +18,9 @@ export function Card({
 }) {
   const toneCls = tone === "cobalt" ? "bg-cobalt-soft text-ink" : "bg-card";
   return (
-    <section className={`rounded-[18px] border-2 border-outline p-5 ${toneCls} ${className}`}>
+    <section className={`rounded-[18px] border-2 border-outline p-4 sm:p-5 ${toneCls} ${className}`}>
       {(title || action) && (
-        <div className="mb-3 flex items-baseline justify-between gap-3">
+        <div className="mb-3 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
           {title && <h2 className="font-display text-xl font-extrabold tracking-tight">{title}</h2>}
           {action && <div className="text-sm">{action}</div>}
         </div>
