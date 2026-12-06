@@ -1,4 +1,5 @@
 import "server-only";
+import { readJson } from "./read-json";
 
 // MusicBrainz: free, no key, but at most 1 request per second and every
 // request needs a User-Agent naming the app.
@@ -28,7 +29,7 @@ async function request<T>(path: string, params: Record<string, string>): Promise
     if (res.status === 503 && attempt < RETRY_WAITS_MS.length) continue;
     if (res.status === 404) return null;
     if (!res.ok) throw new Error(`MusicBrainz HTTP ${res.status}`);
-    return (await res.json()) as T;
+    return readJson<T>(res, "MusicBrainz");
   }
 }
 

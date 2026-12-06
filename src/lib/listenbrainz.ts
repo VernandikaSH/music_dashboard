@@ -1,5 +1,6 @@
 import "server-only";
 import { env } from "./env";
+import { readJson } from "./read-json";
 
 // ListenBrainz (https://listenbrainz.org): free, open listening history.
 // Reading listens needs no token; a token (any valid one) only raises the
@@ -74,7 +75,7 @@ async function get<T>(path: string, params: Record<string, string> = {}): Promis
     if (res.headers.get("X-RateLimit-Remaining") === "0") {
       await wait(((Number(res.headers.get("X-RateLimit-Reset-In")) || 5) + 1) * 1000);
     }
-    return (await res.json()) as T;
+    return readJson<T>(res, "ListenBrainz");
   }
 }
 

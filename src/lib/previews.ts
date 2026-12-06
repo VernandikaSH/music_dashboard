@@ -1,5 +1,6 @@
 import "server-only";
 import { sameArtist, sameTitle, searchArtist, searchTitle } from "./covers";
+import { readJson } from "./read-json";
 
 // 30-second song previews for the recap slideshow, from Deezer (free, no key),
 // with the iTunes Search API as a fallback. Deezer's preview links are signed
@@ -11,23 +12,23 @@ const TIMEOUT_MS = 4000;
 type DeezerTrack = { title: string; preview?: string; artist?: { name: string } };
 type ItunesSong = { artistName: string; trackName: string; previewUrl?: string };
 
-async function getJson<T>(url: string): Promise<T> {
+async function getJson<T>(url: string, service: string): Promise<T> {
   const res = await fetch(url, { cache: "no-store", signal: AbortSignal.timeout(TIMEOUT_MS) });
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  return (await res.json()) as T;
+  if (!res.ok) throw new Error(`${service} HTTP ${res.status}`);
+  return readJson<T>(res, service);
 }
 
 async function fromDeezer(artist: string, title: string): Promise<string | null> {
   // Plain search: Deezer's artist:"…" track:"…" syntax returns nothing.
   const q = encodeURIComponent(`${artist} ${title}`);
-  const { data = [] } = await getJson<{ data?: DeezerTrack[] }>(`https://api.deezer.com/search?limit=10&q=${q}`);
+  const { data = [] } = await getJson<{ data?: DeezerTrack[] }>(`https://api.deezer.com/search?limit=10&q=${q}`, "Deezer");
   const hit = data.find((t) => t.preview && t.artist && sameArtist(t.artist.name, artist) && sameTitle(t.title, title));
   return hit?.preview ?? null;
 }
 
 async function fromItunes(artist: string, title: string): Promise<string | null> {
   const qs = new URLSearchParams({ term: `${artist} ${title}`, entity: "song", limit: "10", country: "US" });
-  const { results = [] } = await getJson<{ results?: ItunesSong[] }>(`https://itunes.apple.com/search?${qs}`);
+  const { results = [] } = await getJson<{ results?: ItunesSong[] }>(`https://itunes.apple.com/search?${qs}`, "iTunes");
   const hit = results.find((r) => r.previewUrl && sameArtist(r.artistName, artist) && sameTitle(r.trackName, title));
   return hit?.previewUrl ?? null;
 }

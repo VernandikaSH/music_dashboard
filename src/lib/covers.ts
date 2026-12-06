@@ -1,5 +1,6 @@
 import "server-only";
 import { labeled, query, rpc } from "./db";
+import { readJson } from "./read-json";
 
 // Fills in covers the play didn't come with: artist photos (and covers of their
 // songs) from Deezer, other track covers from the iTunes Search API. Both are
@@ -63,7 +64,7 @@ async function findTrackCover(artist: string, title: string, matchedName: string
     const qs = new URLSearchParams({ term: `${matchedName ?? a} ${t}`, entity: "song", limit: "10", country });
     const res = await fetch(`https://itunes.apple.com/search?${qs}`, { cache: "no-store" });
     if (!res.ok) throw new Error(`iTunes HTTP ${res.status}`);
-    const body = (await res.json()) as { results?: ItunesSong[] };
+    const body = await readJson<{ results?: ItunesSong[] }>(res, "iTunes");
     const hit = body.results?.find(
       (r) =>
         r.artworkUrl100 &&
@@ -87,7 +88,7 @@ async function deezer<T>(path: string): Promise<T> {
   const res = await fetch(`https://api.deezer.com${path}`, { cache: "no-store" });
   if (!res.ok) throw new Error(`Deezer HTTP ${res.status}`);
   await wait(DEEZER_DELAY_MS);
-  return (await res.json()) as T;
+  return readJson<T>(res, "Deezer");
 }
 
 function realPicture(a: DeezerArtist): string | null {
